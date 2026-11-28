@@ -65,6 +65,16 @@ def _no_market_guard():
 _no_market_guard()
 
 
+def _no_calendar_or_book_risk():
+    """Nor do they read the earnings calendar or measure the book, which ask
+    Nasdaq and Alpaca; the tests of each turn it on with their own data."""
+    os.environ["TRADINGAGENTS_EARNINGS_CALENDAR"] = "false"
+    os.environ["TRADINGAGENTS_BOOK_RISK"] = "false"
+
+
+_no_calendar_or_book_risk()
+
+
 def pytest_configure(config):
     for marker in ("unit", "integration", "smoke"):
         config.addinivalue_line("markers", f"{marker}: {marker}-level tests")

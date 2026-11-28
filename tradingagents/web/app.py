@@ -111,7 +111,7 @@ def _holdings():
 def _positions_table(rows: list[dict]) -> str:
     out = ['<div class="wrap"><table><tr><th>Ticker</th><th>Side</th><th>Qty</th><th>Value</th>'
            '<th>Entry</th><th>Price</th><th>P&amp;L</th><th>Rating</th><th>Risk</th>'
-           '<th>Stop</th><th>To stop</th><th>Target</th><th>To target</th><th>Decided</th><th>Report</th></tr>']
+           '<th>Stop</th><th>To stop</th><th>Target</th><th>To target</th><th>Decided</th><th class="l">Earnings</th><th>Report</th></tr>']
     for r in rows:
         d = r["decision"] or {}
         stop_cls = ' class="dflt"' if str(d.get("stop_from", "")).startswith("default") else ""
@@ -125,7 +125,8 @@ def _positions_table(rows: list[dict]) -> str:
             f'<td>{_num(r["avg_entry_price"])}</td><td>{_num(r["price"])}</td><td>{_pct(r["pnl_pct"])}</td>'
             f'<td class="l">{html.escape(d.get("rating") or "—")}</td><td class="l">{html.escape(d.get("risk_level") or "—")}</td>'
             f'<td>{stop}</td><td>{_pct(r["to_stop_pct"])}</td><td>{_num(d.get("target"))}</td>'
-            f'<td>{_pct(r["to_target_pct"])}</td><td class="l">{r.get("decision_date") or "—"}</td><td class="l">{report}</td></tr>')
+            f'<td>{_pct(r["to_target_pct"])}</td><td class="l">{r.get("decision_date") or "—"}</td>'
+            f'<td class="l">{html.escape(r.get("earnings") or "")}</td><td class="l">{report}</td></tr>')
     out.append("</table></div><p class=\"meta\">A stop in italics is the 2% default: the desk gave none, "
                "or one on the wrong side. \"To stop\" and \"to target\" are from the price shown, "
                "in the position's direction.</p>")
@@ -134,11 +135,11 @@ def _positions_table(rows: list[dict]) -> str:
 
 def _book_table(orders: list[dict], held: set[str]) -> str:
     out = ['<div class="wrap"><table><tr><th>Ticker</th><th>Side</th><th>Rating</th><th>Risk</th>'
-           '<th>Shares</th><th>Price</th><th>Value</th><th>Stop</th><th>From</th><th>Target</th><th>Held</th><th>Report</th></tr>']
+           '<th>Shares</th><th>Price</th><th>Value</th><th>Stop</th><th>From</th><th>Target</th><th>Held</th><th class="l">Earnings</th><th>Report</th></tr>']
     for o in orders:
         if o["side"] not in ("long", "short"):
             out.append(f'<tr><td><b>{html.escape(o["ticker"])}</b></td><td class="l" colspan="7">{html.escape(o["side"])}</td>'
-                       f'<td colspan="2">{html.escape(o["value"])}</td><td></td><td></td></tr>')
+                       f'<td colspan="2">{html.escape(o["value"])}</td><td></td><td></td><td></td></tr>')
             continue
         out.append(
             f'<tr><td><b>{html.escape(o["ticker"])}</b></td><td class="{o["side"]}">{o["side"]}</td>'
@@ -146,6 +147,7 @@ def _book_table(orders: list[dict], held: set[str]) -> str:
             f'<td>{html.escape(o["shares"])}</td><td>{html.escape(o["price"])}</td><td>{html.escape(o["value"])}</td>'
             f'<td>{html.escape(o.get("stop") or "")}</td><td class="l">{html.escape(o.get("stop_from") or "")}</td>'
             f'<td>{html.escape(o.get("target") or "")}</td><td class="l">{"yes" if o["ticker"] in held else "no"}</td>'
+            f'<td class="l">{html.escape(o.get("earnings") or "")}</td>'
             f'<td class="l"><a href="/report/{html.escape(o["ticker"])}">agents</a></td></tr>')
     out.append("</table></div>")
     return "\n".join(out)
@@ -373,11 +375,41 @@ def _find(ticker: str, date: str | None) -> data.DecisionRef:
     raise HTTPException(404, f"no decision saved for {ticker} on {date}")
 
 
+def _book_risk(book_path: Path) -> str:
+    """The book's reading as one position (book_risk.py), saved beside it; "" when it was not measured."""
+    path = book_path.with_name(book_path.stem + "_risk.json")
+    try:
+        lines = json.loads(path.read_text(encoding="utf-8")).get("lines") or []
+    except (OSError, ValueError):
+        return ""
+    if not lines:
+        return ""
+    return ('<p class="meta">The book as one position, as it was built:</p><ul class="meta">'
+            + "".join(f"<li>{html.escape(line)}</li>" for line in lines) + "</ul>")
+
+
+def _with_earnings(rows: list[dict]) -> list[dict]:
+    """The open positions, each with its coming earnings report when the calendar has one."""
+    try:
+        from datetime import date, timedelta
+
+        from tradingagents import earnings
+
+        calendar, today = earnings.as_filed(get_config()), date.fromisoformat(data.now_text()[:10])
+        if calendar.known:
+            for r in rows:
+                # As of yesterday, so a report this morning still shows on the day it is traded.
+                r["earnings"] = earnings.note(r["ticker"], today - timedelta(days=1), get_config(), calendar)
+    except Exception:   # noqa: BLE001  the page opens without the dates
+        pass
+    return rows
+
+
 @app.get("/", response_class=HTMLResponse)
 def index():
     try:
         account = _holdings()
-        rows = data.positions_view(account.holdings, data.find_decisions(_results_dir()), _default_stop())
+        rows = _with_earnings(data.positions_view(account.holdings, data.find_decisions(_results_dir()), _default_stop()))
         account_line = (f"{'Paper' if account.paper else 'LIVE'} account · equity {account.equity:,.0f} · "
                         f"cash {account.cash:,.0f} · {len(rows)} open position(s)")
     except Exception as exc:   # the page must open even when Alpaca does not answer
@@ -401,6 +433,7 @@ def index():
     body.append("<h2>The day's book</h2>")
     if orders:
         body.append(f'<p class="meta">From <code>{html.escape(book_path.name)}</code></p>')
+        body.append(_book_risk(book_path))
         body.append(_book_table(orders, {r["ticker"] for r in rows}))
     else:
         body.append("<p>No sized book yet: run <code>tradingagents size</code>.</p>")
@@ -414,7 +447,7 @@ def index():
                     "Score = reward to risk × conviction × stance × freshness × balance; the Watcher re-scores "
                     "at live prices when a slot opens.</p>")
         body.append('<div class="wrap"><table><tr><th>#</th><th>Ticker</th><th>Side</th><th>Rating</th><th>Risk</th>'
-                    '<th>Decided</th><th>Price</th><th>Stop</th><th>Target</th><th>Move</th><th>Score</th><th>Report</th></tr>')
+                    '<th>Decided</th><th>Price</th><th>Stop</th><th>Target</th><th>Move</th><th>Score</th><th class="l">Earnings</th><th>Report</th></tr>')
         for i, b in enumerate(bench, 1):
             body.append(
                 f'<tr><td>{i}</td><td><b>{html.escape(b["ticker"])}</b></td><td class="{b["side"]}">{b["side"]}</td>'
@@ -423,6 +456,7 @@ def index():
                 f'<td>{html.escape(b.get("stop") or "")}</td><td>{html.escape(b.get("target") or "")}</td>'
                 f'<td>{html.escape(b.get("expected_move_pct") or "")}%</td>'
                 f'<td title="{html.escape(b.get("score_parts") or "")}"><b>{html.escape(b.get("score") or "")}</b></td>'
+                f'<td class="l">{html.escape(b.get("earnings") or "")}</td>'
                 f'<td class="l"><a href="/report/{html.escape(b["ticker"])}">agents</a></td></tr>')
         body.append("</table></div>")
     else:

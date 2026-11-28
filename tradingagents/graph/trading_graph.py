@@ -131,7 +131,25 @@ class TradingAgentsGraph:
         graph regardless of entry point.
         """
         identity = resolve_instrument_identity(ticker)
-        return build_instrument_context(ticker, asset_type, identity, trade_date)
+        context = build_instrument_context(ticker, asset_type, identity, trade_date)
+        return context + self._earnings_context(ticker, asset_type, trade_date)
+
+    def _earnings_context(self, ticker: str, asset_type: str, trade_date: str | None) -> str:
+        """The company's next earnings report, for every agent of the run; "" when the calendar has nothing to say.
+
+        Fail-open like the identity: a calendar that cannot be read must not stop
+        an analysis, and then nothing is claimed about the date.
+        """
+        if asset_type != "stock" or not trade_date:
+            return ""
+        try:
+            from tradingagents import earnings
+
+            line = earnings.context_line(ticker, str(trade_date), self.config)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("The earnings calendar could not be read for %s: %s", ticker, exc)
+            return ""
+        return f"\n\n{line}" if line else ""
 
     def _memory_as_of(self, trade_date) -> str | None:
         """Point-in-time cutoff for past-context lessons (#1251).

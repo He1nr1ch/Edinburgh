@@ -28,6 +28,9 @@ class BuiltBook:
     timing: dict | None = None
     timing_path: Path | None = None
     hedge: object | None = None        # the hedge.Hedge plan when the daily job priced one
+    earnings: dict | None = None       # ticker -> "reports Wed 2026-12-02 after the close", for the names with a report in sight
+    risk: object | None = None         # the book_risk.BookRisk reading of the book as one position
+    risk_path: Path | None = None
 
 
 def recent_calls(results_dir: Path, as_of: str, max_age_days: int) -> list[Call]:
@@ -86,7 +89,46 @@ def build_book(run_ids: list[str], date: str, config: dict, equity: float,
                       "expected_move_pct": round(c.target_move_pct(price) or 0.0, 2),
                       "decided": c.decided, "score": s.score, "score_parts": s.parts()})
     bench.sort(key=lambda b: (-b["score"], b["ticker"]))
-    return BuiltBook(date, list(run_ids), equity, book, bench[:config["bench_size"]])
+    built = BuiltBook(date, list(run_ids), equity, book, bench[:config["bench_size"]])
+    built.earnings = earnings_notes([o.ticker for o in book.orders] + [b["ticker"] for b in built.bench], date, config)
+    for b in built.bench:
+        b["earnings"] = built.earnings.get(b["ticker"], "")
+    built.risk = measured(book, equity, date, config)
+    return built
+
+
+def earnings_notes(tickers: list[str], date: str, config: dict) -> dict[str, str]:
+    """Each ticker's coming earnings report, for those with one in sight; {} when the calendar cannot be read."""
+    if not config.get("earnings_calendar"):
+        return {}
+    try:
+        from datetime import date as _date
+
+        from tradingagents import earnings
+
+        calendar, as_of = earnings.load(config), _date.fromisoformat(date)
+        notes = {t: earnings.note(t, as_of, config, calendar) for t in tickers}
+        return {t: n for t, n in notes.items() if n}
+    except Exception as exc:     # the book stands without the dates; the log says so
+        import logging
+
+        logging.getLogger(__name__).warning("The earnings calendar could not be read for the book: %s", exc)
+        return {}
+
+
+def measured(book: Book, equity: float, date: str, config: dict):
+    """The book as one position (book_risk.py), or None when it is off or the prices cannot be had."""
+    if not config.get("book_risk") or not book.orders:
+        return None
+    try:
+        from tradingagents import book_risk
+
+        return book_risk.for_positions({o.ticker: o.value * (1 if o.shares > 0 else -1) for o in book.orders}, equity, date)
+    except Exception as exc:
+        import logging
+
+        logging.getLogger(__name__).warning("The book could not be measured: %s", exc)
+        return None
 
 
 def scored(call: Call, price: float, as_of: str, default_stop_pct: float, net_value: float = 0.0):
@@ -99,9 +141,9 @@ def scored(call: Call, price: float, as_of: str, default_stop_pct: float, net_va
 
 
 BOOK_COLUMNS = ["ticker", "side", "rating", "risk_level", "ceiling_pct", "weight_pct", "price", "shares", "value",
-                "stop", "stop_from", "target", "score", "decided"]
+                "stop", "stop_from", "target", "score", "decided", "earnings"]
 BENCH_COLUMNS = ["ticker", "side", "rating", "risk_level", "ceiling_pct", "price", "stop", "stop_from", "target",
-                 "expected_move_pct", "decided", "score", "score_parts"]
+                 "expected_move_pct", "decided", "score", "score_parts", "earnings"]
 
 
 def save_book(built: BuiltBook, config: dict, hedge_row: list | None = None) -> BuiltBook:
@@ -116,7 +158,8 @@ def save_book(built: BuiltBook, config: dict, hedge_row: list | None = None) -> 
         for o in built.book.orders:
             writer.writerow([o.ticker, o.side, o.rating, o.risk_level or "", o.ceiling_pct,
                              round(o.weight_pct, 4), o.price, o.shares, round(o.value, 2),
-                             o.stop, o.stop_from, o.target or "", getattr(o, "score", ""), o.decided])
+                             o.stop, o.stop_from, o.target or "", getattr(o, "score", ""), o.decided,
+                             (built.earnings or {}).get(o.ticker, "")])
         if hedge_row:
             writer.writerow(list(hedge_row) + [""] * (len(BOOK_COLUMNS) - len(hedge_row)))
     built.bench_path = folder / f"{stem}_bench.csv"
@@ -124,7 +167,25 @@ def save_book(built: BuiltBook, config: dict, hedge_row: list | None = None) -> 
         writer = csv.DictWriter(f, fieldnames=BENCH_COLUMNS)
         writer.writeheader()
         writer.writerows(built.bench)
+    if built.risk is not None:
+        import json
+
+        built.risk_path = folder / f"{stem}_risk.json"
+        built.risk_path.write_text(json.dumps(built.risk.to_dict(), indent=1) + "\n", encoding="utf-8")
     return built
+
+
+def risk_lines(built: BuiltBook) -> list[str]:
+    """The book's reading as one position, in words; none when it was not measured."""
+    from tradingagents import book_risk
+
+    return book_risk.describe(built.risk) if built.risk is not None else []
+
+
+def earnings_lines(built: BuiltBook) -> list[str]:
+    """The book's names with an earnings report in sight, a line each."""
+    held = {o.ticker: o.side for o in built.book.orders}
+    return [f"{held[t]} {t} {note}" for t, note in (built.earnings or {}).items() if t in held]
 
 
 def load_rows(path: Path) -> list[dict]:

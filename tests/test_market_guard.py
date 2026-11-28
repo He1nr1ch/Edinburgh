@@ -342,7 +342,7 @@ def test_a_market_that_only_runs_or_cannot_be_read_closes_nothing_and_a_stopped_
 def test_the_watcher_runs_the_market_guard_after_the_stops_and_targets_and_before_the_news():
     from tradingagents.worker import runner
 
-    assert [d.name for d in runner.default_duties()] == ["stops", "targets", "market", "watcher", "replace"]
+    assert [d.name for d in runner.default_duties()] == ["stops", "targets", "market", "earnings", "watcher", "replace"]
 
 
 @pytest.mark.unit

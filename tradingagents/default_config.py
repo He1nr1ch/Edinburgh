@@ -74,6 +74,9 @@ _ENV_OVERRIDES = {
     "TRADINGAGENTS_MARKET_GUARD_PERIOD_PCT": "market_guard_period_pct",
     "TRADINGAGENTS_MARKET_SWING_DAY_PCT":    "market_swing_day_pct",
     "TRADINGAGENTS_MARKET_SWING_PERIOD_PCT": "market_swing_period_pct",
+    "TRADINGAGENTS_EARNINGS_CALENDAR":       "earnings_calendar",
+    "TRADINGAGENTS_EARNINGS_DAYS_AHEAD":     "earnings_days_ahead",
+    "TRADINGAGENTS_BOOK_RISK":               "book_risk",
     "TRADINGAGENTS_FUTURES_WATCH":           "futures_watch",
     "TRADINGAGENTS_FUTURES_SYMBOL":          "futures_symbol",
     "TRADINGAGENTS_FUTURES_LOOK_MINUTES":    "futures_look_minutes",
@@ -152,6 +155,8 @@ def build_default_config() -> dict:
         "sweep_state_path": os.getenv("TRADINGAGENTS_SWEEP_STATE_PATH") or os.path.join(_TRADINGAGENTS_HOME, "memory", "sweep_state.json"),
         # The last reading of the overnight futures (futures.py), for the status page.
         "futures_state_path": os.getenv("TRADINGAGENTS_FUTURES_STATE_PATH") or os.path.join(_TRADINGAGENTS_HOME, "memory", "futures.json"),
+        # The earnings calendar (earnings.py): a week back and earnings_days_ahead ahead.
+        "earnings_calendar_path": os.getenv("TRADINGAGENTS_EARNINGS_CALENDAR_PATH") or os.path.join(_TRADINGAGENTS_HOME, "memory", "earnings.json"),
         # The mirror account's ledger: the orders sent to keep it the exact opposite of
         # the main account (mirror.py), and the names it could not mirror.
         "mirror_state_path": os.getenv("TRADINGAGENTS_MIRROR_STATE_PATH") or os.path.join(_TRADINGAGENTS_HOME, "memory", "mirror_state.json"),
@@ -423,6 +428,15 @@ def build_default_config() -> dict:
         # so it acts between passes and when the worker is down (worker/protect.py).
         # Placed on the first pass after the open and lapsing at the close.
         "worker_broker_stops": True,
+        # The earnings calendar (earnings.py): the next report of every name is told
+        # to the agents, shown in the book and the bench, and said by the Watcher on
+        # the day a held position goes into one. It bars nothing. False: no calendar.
+        "earnings_calendar": True,
+        "earnings_days_ahead": 21,
+        # The book measured as one position before it is placed (book_risk.py): its
+        # net market exposure by beta, its volatility, how its names move together
+        # and which of them carry the risk. A reading, shown and logged; no rule.
+        "book_risk": True,
         # The market guard (market_guard.py): SPY this far from its last close, or
         # this far from its close market_guard_days sessions back, is a market that
         # is running, and nothing new is opened against it: no long from the book

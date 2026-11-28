@@ -192,6 +192,7 @@ def run_daily(config: dict, equity: float, date: str | None = None, parts: int |
     built.timing_path.write_text(json.dumps(timing, indent=2) + "\n", encoding="utf-8")
     logger.info("Book: %d orders, bench %d, in %s all told; %s", len(built.book.orders), len(built.bench),
                 timedelta(seconds=int(timing["total_seconds"])), built.book_path)
+    log_reading(built)
     return built
 
 
@@ -234,7 +235,18 @@ def build_morning_book(config: dict, equity: float, date: str | None = None) -> 
     built.timing_path.write_text(json.dumps(timing, indent=2) + "\n", encoding="utf-8")
     logger.info("Morning book: %d orders, bench %d, from %d decisions dated %s; %s",
                 len(built.book.orders), len(built.bench), len(calls), " to ".join(timing["decided_between"]), built.book_path)
+    log_reading(built)
     return built
+
+
+def log_reading(built: BuiltBook) -> None:
+    """Say the book's reading as one position, and which of its names report soon."""
+    from tradingagents.book import earnings_lines, risk_lines
+
+    for line in risk_lines(built):
+        logger.info("Book risk: %s", line)
+    for line in earnings_lines(built):
+        logger.info("Earnings: %s", line)
 
 
 def last_analysed_on(results_dir: Path, ticker: str, date: str) -> bool:

@@ -36,13 +36,14 @@ ET = ZoneInfo("America/New_York")
 
 
 def default_duties() -> list[Duty]:
-    """The Watcher's guards, in order: stop, target and market swing (arithmetic, no model), news, then replacements."""
+    """The Watcher's guards, in order: stop, target, market swing and earnings (arithmetic, no model), news, then replacements."""
+    from tradingagents.worker.earnings import EarningsDuty
     from tradingagents.worker.market import MarketDuty
     from tradingagents.worker.news import WatcherDuty
     from tradingagents.worker.replace import ReplacementDuty
     from tradingagents.worker.stops import StopDuty, TargetDuty
 
-    return [StopDuty(), TargetDuty(), MarketDuty(), WatcherDuty(), ReplacementDuty()]
+    return [StopDuty(), TargetDuty(), MarketDuty(), EarningsDuty(), WatcherDuty(), ReplacementDuty()]
 
 
 def follow_mirror(config: dict, dry_run: bool, market_open: bool) -> None:
@@ -444,12 +445,16 @@ def place_book(config: dict, dry_run: bool = False) -> list[str]:
             gross += value
             positions += 1
             placed.append(o["ticker"])
-            _log(config, now, f"  opened {o['side']} {qty} {o['ticker']} at about {live:,.2f} (order {order_id})")
+            _log(config, now, f"  opened {o['side']} {qty} {o['ticker']} at about {live:,.2f} (order {order_id})"
+                 + (f"; {o['earnings']}" if o.get("earnings") else ""))
         day["placed"] = placed
         if not dry_run:
             day["placed_at"] = now.isoformat()
         state.save()
         _log(config, now, f"book placed: {len(placed)} order(s) from {book_path.name}")
+        if placed and not dry_run:
+            for line in _risk_as_held(config, today):
+                _log(config, now, f"  book risk: {line}")
         follow_mirror(config, dry_run, market_open)
         if placed:
             send_email(f"Edinburgh: the day's book, {len(placed)} order(s)",
@@ -457,8 +462,24 @@ def place_book(config: dict, dry_run: bool = False) -> list[str]:
         return placed
 
 
+def _risk_as_held(config: dict, today: str) -> list[str]:
+    """The account's equity positions measured as one (book_risk.py), after the book is placed; [] when it cannot be."""
+    if not config.get("book_risk"):
+        return []
+    try:
+        from tradingagents import book_risk
+
+        account = trading.get_account()
+        positions = {h.symbol: h.market_value for h in account.holdings if h.asset_class == "us_equity"}
+        return book_risk.describe(book_risk.for_positions(positions, account.equity, today)) if positions else []
+    except Exception as exc:
+        logger.warning("The book as held could not be measured: %s", exc)
+        return []
+
+
 def build_book_job(config: dict) -> None:
     """The morning book, once per trading day, from the decisions the sweep has left; recorded whatever happens."""
+    from tradingagents.book import earnings_lines, risk_lines
     from tradingagents.daily import build_morning_book, describe_timing
     from tradingagents.hedge import describe_hedge
 
@@ -483,6 +504,8 @@ def build_book_job(config: dict) -> None:
                        + (f"Background, not traded on: {overnight.describe()}\n"
                           + "".join(f"Background: {b['text']}\n" for b in futures.background(config, overnight.close_day))
                           if overnight else "")
+                       + "".join(f"Book risk: {line}\n" for line in risk_lines(built))
+                       + "".join(f"Earnings: {line}\n" for line in earnings_lines(built))
                        + f"{describe_timing(built.timing or {})}\n"
                        + "\n".join(f"- {o.side} {abs(o.shares)} {o.ticker} @ {o.price:,.2f}, stop {o.stop}, target {o.target}"
                                    for o in built.book.orders), config)
