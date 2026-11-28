@@ -410,3 +410,20 @@ def test_the_trader_names_the_levels_it_did_not_give():
     for field in ("Entry Price", "Stop Loss", "Position Sizing"):
         assert field in rendered
     assert rendered.lower().count("not provided") == 3
+
+
+@pytest.mark.unit
+def test_the_research_manager_answers_the_pre_mortem_and_the_consensus_question_before_it_decides():
+    """A model writes its fields in the schema's order: the two challenges come before the call they test."""
+    from tradingagents.agents.schemas import PortfolioRating, ResearchPlan, render_research_plan
+
+    schema = ResearchPlan.model_json_schema()
+    assert list(schema["properties"])[:3] == ["pre_mortem", "against_consensus", "recommendation"]
+    assert {"pre_mortem", "against_consensus"} <= set(schema["required"])
+
+    plan = ResearchPlan(recommendation=PortfolioRating.BUY, rationale="r", strategic_actions="a",
+                        pre_mortem="The 50-day average failed at 212.", against_consensus="It agrees with consensus.")
+    text = render_research_plan(plan)
+    assert text.startswith("**Recommendation**: Buy")                  # the call still leads what the desk reads
+    assert "**Pre-mortem**: The 50-day average failed at 212." in text and "**Against Consensus**: It agrees" in text
+    assert "Pre-mortem" not in render_research_plan(ResearchPlan(recommendation="Hold", rationale="r", strategic_actions="a"))

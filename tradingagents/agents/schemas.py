@@ -327,8 +327,38 @@ class ResearchPlan(Envelope):
     the rationale captures which side of the bull/bear debate carried the
     argument, and the strategic actions translate that into concrete
     instructions the trader can execute against.
+
+    Two questions come first, before the recommendation, because a model writes
+    its fields in the schema's order and a challenge made after the call only
+    decorates it. The pre-mortem asks how the view fails; the consensus check
+    asks whether the market already holds it. The debate argues both sides of
+    the evidence and asks neither.
     """
 
+    model_config = ConfigDict(json_schema_extra=_always_asked("pre_mortem", "against_consensus"))
+
+    pre_mortem: str = Field(
+        default="",
+        description=(
+            "Before you decide: suppose the side the debate favours is taken and five "
+            "sessions later the position has been stopped out at a loss. In one or two "
+            "sentences, what most likely happened? Name the specific cause in this "
+            "stock's own evidence (a level that failed, a report due, a claim in the "
+            "debate that rests on little), not a risk any stock carries. If the answer "
+            "comes quickly, weigh it in the recommendation."
+        ),
+    )
+    against_consensus: str = Field(
+        default="",
+        description=(
+            "Before you decide: what the market already believes about this stock, as "
+            "the price action, the news and any consensus estimate you were given show "
+            "it, and where the favoured view differs from that. A view the market "
+            "already holds is already in the price and has no edge; one that differs "
+            "needs a reason the market has not priced. One or two sentences; say "
+            "plainly when the view simply agrees with the consensus."
+        ),
+    )
     recommendation: PortfolioRating = Field(
         description=(
             "The investment recommendation. Exactly one of Buy / Overweight / "
@@ -370,6 +400,8 @@ def render_research_plan(plan: ResearchPlan) -> str:
         f"**Rationale**: {plan.rationale}",
         "",
         f"**Strategic Actions**: {plan.strategic_actions}",
+        *(["", f"**Pre-mortem**: {plan.pre_mortem.strip()}"] if plan.pre_mortem.strip() else []),
+        *(["", f"**Against Consensus**: {plan.against_consensus.strip()}"] if plan.against_consensus.strip() else []),
         *envelope_lines(plan),
     ])
 

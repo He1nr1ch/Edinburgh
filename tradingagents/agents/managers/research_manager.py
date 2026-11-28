@@ -52,6 +52,10 @@ Write these sections, in this order, starting with the recommendation on its own
 - **Recommendation**: exactly one of Buy / Overweight / Hold / Underweight / Sell
 - **Rationale**: which arguments decided it
 - **Strategic Actions**: concrete steps for the trader, sized against a standard allocation
+- **Pre-mortem**: the position was taken and stopped out at a loss five sessions later; what most likely happened, from this stock's own evidence
+- **Against Consensus**: what the market already believes about this stock and where your view differs; say so when it simply agrees
+
+Answer the pre-mortem and the consensus question for yourself before you settle the recommendation, and let them move it: a failure that comes to mind at once, or a view the price already holds, is a reason for a smaller call or none.
 
 {desk_lessons("Research Manager")}{brevity}{NO_EXTERNAL_TOOLS}"""
 
