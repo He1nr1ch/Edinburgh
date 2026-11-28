@@ -374,3 +374,69 @@ def test_a_database_from_before_r_gains_the_column_and_its_outcomes_can_be_score
     done, failed = store.score_r(lambda *a: _window([220.0, 224.0, 217.8, 226.0, 230.0, 233.2]))
     assert (done, failed) == (1, []) and store.r_record()["all"]["mean"] == 1.2
     assert store.score_r(lambda *a: 1 / 0) == (0, [])                           # nothing left to score, nothing fetched
+
+
+# --- only final closes are scored ---------------------------------------------------
+
+def _session_closes(last):
+    """Six sessions after Monday 2026-01-05: Tuesday the 6th through Tuesday the 13th, the last one at ``last``."""
+    return pd.Series([100.0, 101, 102, 103, 104, last], index=pd.bdate_range("2026-01-06", periods=6))
+
+
+@pytest.mark.unit
+def test_a_session_still_trading_is_not_scored_as_the_exit(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from tradingagents.memory import settlement
+
+    et = ZoneInfo("America/New_York")
+    # At 09:37 on the exit day Alpaca's bar for today holds the price of the moment.
+    monkeypatch.setattr(settlement, "get_closes", lambda *a: _session_closes(97.0))
+    assert settlement.fetch_window("NVDA", "2026-01-05", 5, "SPY", now=datetime(2026, 1, 13, 9, 37, tzinfo=et)) is None
+    assert settlement.fetch_window("NVDA", "2026-01-05", 5, "SPY", now=datetime(2026, 1, 13, 16, 5, tzinfo=et)) is None
+
+    monkeypatch.setattr(settlement, "get_closes", lambda *a: _session_closes(110.0))
+    window = settlement.fetch_window("NVDA", "2026-01-05", 5, "SPY", now=datetime(2026, 1, 13, 16, 15, tzinfo=et))
+    assert (window.exit_date, window.exit) == ("2026-01-13", 110.0)
+
+
+@pytest.mark.unit
+def test_a_window_too_young_to_have_traded_asks_for_no_prices(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from tradingagents.memory import settlement
+
+    asked = []
+    monkeypatch.setattr(settlement, "get_closes", lambda *a: asked.append(a) or _session_closes(110.0))
+    # Friday evening: four sessions after Monday's decision have closed, and it needs six days of them.
+    now = datetime(2026, 1, 9, 20, 0, tzinfo=ZoneInfo("America/New_York"))
+    assert settlement.fetch_window("NVDA", "2026-01-05", 5, "SPY", now=now) is None and asked == []
+
+
+@pytest.mark.unit
+def test_an_outcome_settled_before_its_exit_day_closed_is_scored_again(store):
+    from datetime import datetime
+
+    store.record("NVDA", "2026-01-05", _state())
+    store.record("AMD", "2026-01-05", _state())
+    store.record("TSM", "2026-01-05", _state())
+    early, final = [220.0, 224.0, 217.8, 226.0, 230.0, 215.0], [220.0, 224.0, 217.8, 226.0, 230.0, 233.2]
+    store.settle_due(lambda t, d, days, bench: _window(early), lambda t, d: "A lesson.")
+    stamp = {"NVDA": datetime(2026, 1, 13, 9, 37), "AMD": datetime(2026, 1, 13, 9, 38), "TSM": datetime(2026, 1, 13, 17, 2)}
+    with store.engine.begin() as conn:
+        for row in conn.execute(select(decisions)).mappings().all():
+            conn.execute(outcomes.update().where(outcomes.c.decision_id == row["id"]).values(settled_at=stamp[row["ticker"]]))
+
+    # NVDA's window traded; AMD's, read on final closes, has not; TSM was settled after the close.
+    done, back, failed = store.rescore_early(lambda t, d, days, bench: _window(final) if t == "NVDA" else None)
+
+    assert (done, back, failed) == (1, 1, [])
+    assert [p["ticker"] for p in store.pending()] == ["AMD"]
+    with store.engine.connect() as conn:
+        rows = {r["ticker"]: r for r in conn.execute(
+            select(decisions.c.ticker, outcomes).join(outcomes, outcomes.c.decision_id == decisions.c.id)).mappings().all()}
+    assert set(rows) == {"NVDA", "TSM"}
+    assert rows["NVDA"]["exit_price"] == 233.2 and rows["NVDA"]["verdict"] == "win" and rows["NVDA"]["reflection"] == "A lesson."
+    assert rows["TSM"]["exit_price"] == 215.0

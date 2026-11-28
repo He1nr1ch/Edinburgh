@@ -3,11 +3,12 @@ it against its benchmark and record a reflection on it in the memory log."""
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from tradingagents.dataflows.symbols import normalize_symbol
+from tradingagents.dataflows.symbols import is_crypto_symbol, normalize_symbol
 from tradingagents.dataflows.vendors.alpaca import get_closes
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,35 @@ def resolve_benchmark(ticker: str, config: dict) -> str:
     """
     explicit = config.get("benchmark_ticker")
     return normalize_symbol(explicit) if explicit else "SPY"
+
+
+ET = ZoneInfo("America/New_York")
+# When a US session's close is taken as final: the closing auction is printed
+# and the daily bar no longer moves. An early close is final sooner, and waits.
+FINAL_FROM = time(16, 15)
+
+
+def final_through(ticker: str, now: datetime | None = None) -> date:
+    """The last calendar day whose close for ``ticker`` is final.
+
+    Alpaca serves the daily bar of a session still trading, with the price of
+    the moment as its close. Scored on that, a decision whose window ends
+    today is settled for good on a price minutes after the open (2,472 of the
+    desk's first 2,690 outcomes were). Today counts once the session has
+    closed; a coin's day once it has ended in UTC, where its bars are cut.
+    """
+    now = now or datetime.now(UTC)
+    if is_crypto_symbol(normalize_symbol(ticker)):
+        return now.astimezone(UTC).date() - timedelta(days=1)
+    local = now.astimezone(ET)
+    return local.date() if local.time() >= FINAL_FROM else local.date() - timedelta(days=1)
+
+
+def _final(closes, ticker: str, now: datetime | None):
+    """``closes`` without any bar of a day whose close is not yet final."""
+    if closes.empty:
+        return closes
+    return closes[closes.index <= pd.Timestamp(final_through(ticker, now))]
 
 
 def _by_day(closes):
@@ -63,25 +93,33 @@ class Window:
         return self.raw_return - self.benchmark_return
 
 
-def fetch_window(ticker: str, trade_date: str, holding_days: int = 5, benchmark: str = "SPY") -> Window | None:
+def fetch_window(ticker: str, trade_date: str, holding_days: int = 5, benchmark: str = "SPY",
+                 now: datetime | None = None) -> Window | None:
     """The holding window after ``trade_date``, or None while it has not fully traded.
 
     The position is entered at the first close after ``trade_date``: a run dated
     ``trade_date`` reads news published after that day's close. Both series must
-    have traded through the exit, or a close there may yet move. A failure to get
-    or read the prices is raised, for the caller to report.
+    have traded through the exit, and only final closes count (``final_through``):
+    a session still trading has a bar, and its close may yet move. A failure to
+    get or read the prices is raised, for the caller to report.
     """
     start = datetime.strptime(trade_date, "%Y-%m-%d")
+    # The window is holding_days + 1 sessions after the decision's day, each on
+    # a day of its own: with fewer final days than that behind us it cannot
+    # have traded, and no prices are asked for. Every pending decision is
+    # looked at on every run, and most of them are this young.
+    if (final_through(ticker, now) - start.date()).days < holding_days + 1:
+        return None
     # holding_days counts trading days after the entry session, so ask for the
     # calendar span they occupy (about 7 for every 5) plus a week for holidays.
     end = start + timedelta(days=round((holding_days + 1) * 7 / 5) + 7)
     end_str = end.strftime("%Y-%m-%d")
 
-    stock = _by_day(get_closes(ticker, trade_date, end_str))
+    stock = _final(_by_day(get_closes(ticker, trade_date, end_str)), ticker, now)
     stock = stock[stock.index > start]
     # From a week earlier, so the benchmark has a close on or before entry.
     bench_start = (start - timedelta(days=7)).strftime("%Y-%m-%d")
-    bench = _by_day(get_closes(benchmark, bench_start, end_str))
+    bench = _final(_by_day(get_closes(benchmark, bench_start, end_str)), benchmark, now)
 
     if len(stock) <= holding_days:
         return None

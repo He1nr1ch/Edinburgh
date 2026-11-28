@@ -186,6 +186,7 @@ def scorecard(
     ticker: str = typer.Option(None, "--ticker", help="Also list this ticker's settled decisions"),
     as_of: str = typer.Option(None, "--as-of", help="Only outcomes known by this date, YYYY-MM-DD"),
     score_r: bool = typer.Option(False, "--score-r", help="First fill in R for the decisions settled before R was kept (fetches their prices again)"),
+    rescore_early: bool = typer.Option(False, "--rescore-early", help="First score again the outcomes settled before their exit day had closed (fetches their prices again)"),
 ):
     """Show the feedback loop's track record: each agent's hit rate, the result in R, and settled decisions."""
     from tradingagents.feedback import FeedbackStore
@@ -194,6 +195,14 @@ def scorecard(
     if not store.enabled:
         console.print("[yellow]No feedback store is configured (TRADINGAGENTS_FEEDBACK_DB_URL).[/yellow]")
         raise typer.Exit(code=1)
+    if rescore_early:
+        from tradingagents.memory.settlement import fetch_window
+
+        done, back, failed = store.rescore_early(fetch_window)
+        console.print(f"{done} outcome(s) scored again on their final closes; {back} put back to pending"
+                      + (f"; {len(failed)} could not be fetched and are as they were:" if failed else "."))
+        for ticker, day, reason in failed:
+            console.print(f"  {ticker} {day}: {reason}")
     if score_r:
         from tradingagents.memory.settlement import fetch_window
 

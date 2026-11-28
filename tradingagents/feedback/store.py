@@ -218,6 +218,41 @@ class FeedbackStore:
             result.settled.append((ticker, date))
         return result
 
+    def rescore_early(self, fetch_window: Callable, final_from: str = "16:15") -> tuple[int, int, list[tuple[str, str, str]]]:
+        """Score again the outcomes settled before their exit day had closed.
+
+        Such an outcome took the price of the moment for its exit close
+        (``memory.settlement.final_through``). Each has its window fetched
+        again and its outcome and agent scores rewritten on the final closes,
+        keeping its lesson; one whose window has not in fact traded goes back
+        to pending. Returns how many were scored again, how many went back to
+        pending, and those whose prices could not be had (left as they were).
+        ``settled_at`` is the worker's own clock, the market's.
+        """
+        if not self.enabled:
+            return 0, 0, []
+        with self.engine.connect() as conn:
+            rows = [dict(r) for r in self._settled(conn, None)
+                    if r["settled_at"].strftime("%Y-%m-%d %H:%M") < f"{r['exit_date']} {final_from}"]
+        done, back, failed = 0, 0, []
+        for row in rows:
+            ticker, date = row["ticker"], row["trade_date"]
+            try:
+                window = fetch_window(ticker, date, row["holding_days"], row["benchmark"])
+            except Exception as exc:
+                failed.append((ticker, date, f"prices unavailable: {exc}"))
+                continue
+            if window is None:
+                with self.engine.begin() as conn:
+                    conn.execute(outcomes.delete().where(outcomes.c.decision_id == row["id"]))
+                    conn.execute(agent_scores.delete().where(agent_scores.c.decision_id == row["id"]))
+                    conn.execute(decisions.update().where(decisions.c.id == row["id"]).values(status="pending"))
+                back += 1
+                continue
+            self.settle(row, window, row["reflection"])
+            done += 1
+        return done, back, failed
+
     def score_r(self, fetch_window: Callable) -> tuple[int, list[tuple[str, str, str]]]:
         """Fill in R for the decisions settled before R was kept: how many were scored, and those that could not be.
 
