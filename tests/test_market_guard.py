@@ -310,7 +310,7 @@ def _held_desk(tmp_path, monkeypatch, tape):
 
 
 @pytest.mark.unit
-def test_a_swing_up_closes_the_shorts_at_a_profit_or_a_loss_and_a_swing_down_the_longs(tmp_path, monkeypatch):
+def test_a_swing_up_closes_the_shorts_at_a_profit_or_a_loss_and_a_swing_down_the_longs_only_when_set(tmp_path, monkeypatch):
     market, ctx = _held_desk(tmp_path, monkeypatch, Tape(790.0, 2.4, 3.4, 5, 1, 1))
     fis, t = market.MarketDuty().run(ctx)
     assert (fis.action.symbol, fis.action.kind, fis.action.side, fis.action.qty) == ("FIS", "exit", "buy", 156)
@@ -324,6 +324,16 @@ def test_a_swing_up_closes_the_shorts_at_a_profit_or_a_loss_and_a_swing_down_the
     market, ctx = _held_desk(tmp_path / "down", monkeypatch, Tape(700.0, -2.2, -5.9, 5, -1, -1))
     (gd,) = market.MarketDuty().run(ctx)
     assert (gd.action.symbol, gd.action.side, gd.action.qty) == ("GD", "sell", 16) and "taking +4.1%" in gd.detail
+
+    # By default a swing down closes nothing: the longs keep their own stops.
+    from tradingagents.default_config import DEFAULT_CONFIG
+    from tradingagents.market_guard import judged
+    assert DEFAULT_CONFIG["market_swing_closes_longs"] is False
+    down = judged(DEFAULT_CONFIG, 733.0, CLOSES[:4])
+    assert down.swing == -1 and down.closes is None and down.barred == "long"
+    market, ctx = _held_desk(tmp_path / "kept", monkeypatch, down)
+    assert market.MarketDuty().run(ctx) == []
+    assert judged({**DEFAULT_CONFIG, "market_swing_closes_longs": True}, 733.0, CLOSES[:4]).closes == "long"
 
 
 @pytest.mark.unit

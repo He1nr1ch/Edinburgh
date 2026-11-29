@@ -16,8 +16,13 @@ is hedged with SPY puts (hedge.py).
 
 A market further out still, past ``market_swing_day_pct`` or
 ``market_swing_period_pct``, has swung, and the desk is married to no
-position: the Watcher closes what is held against it, the shorts in a swing
-up and the longs in a swing down, at a profit or a loss (worker/market.py).
+position: the Watcher closes the shorts held against a swing up, at a profit
+or a loss (worker/market.py). A swing down closes nothing unless
+``market_swing_closes_longs`` is set: over ten years of SPY (2016 to 2026)
+covering the shorts in a swing up was right 63% of the time by the close,
+and selling the longs in a swing down was right 51% by the close and 47%
+five sessions on, worst of all when the swing was a gap at the open. The
+longs keep their own stops, and the guard still opens no new long.
 
 A sharp day against the run of the week (a bounce in a sell-off) is neither:
 the two readings disagree, and nothing is held back or closed.
@@ -45,6 +50,7 @@ class Tape:
     days: int
     direction: int              # -1 falling, +1 rising, 0 neither
     swing: int = 0              # -1 swung down, +1 swung up, 0 no swing: past the larger limits, the way it runs
+    closes_longs: bool = True   # whether a swing down closes the longs; a swing up always closes the shorts
 
     @property
     def falling(self) -> bool:
@@ -57,8 +63,9 @@ class Tape:
 
     @property
     def closes(self) -> str | None:
-        """The side closed out while the market has swung: long, short, or None."""
-        return {-1: "long", 1: "short"}.get(self.swing)
+        """The side closed out while the market has swung: short in a swing up, long in a swing down
+        when ``closes_longs``, or None."""
+        return {-1: "long" if self.closes_longs else None, 1: "short"}.get(self.swing)
 
     def describe(self) -> str:
         parts = [f"{self.day_pct:+.1f}% on the day" if self.day_pct is not None else "",
@@ -82,7 +89,7 @@ def _run(pct: float | None, limit: float) -> int:
 
 
 def judge(price: float, closes: list[float], day_limit_pct: float, days: int, period_limit_pct: float,
-          swing_day_pct: float = 0.0, swing_period_pct: float = 0.0) -> Tape:
+          swing_day_pct: float = 0.0, swing_period_pct: float = 0.0, swing_closes_longs: bool = True) -> Tape:
     """Read ``price`` against ``closes``, the completed sessions before today, oldest first.
 
     Falling or rising when the day's move or the move over ``days`` sessions
@@ -98,7 +105,7 @@ def judge(price: float, closes: list[float], day_limit_pct: float, days: int, pe
     direction = runs.pop() if len(runs) == 1 else 0
     swung = {_run(day, swing_day_pct), _run(period, swing_period_pct)} - {0}
     swing = direction if direction and swung == {direction} else 0
-    return Tape(price, day, period, days, direction, swing)
+    return Tape(price, day, period, days, direction, swing, swing_closes_longs)
 
 
 def closes(config: dict, today):
@@ -114,7 +121,8 @@ def judged(config: dict, price: float, history: list[float]) -> Tape:
     """``price`` read against ``history`` by the desk's own limits."""
     return judge(float(price), history, float(config.get("market_guard_day_pct") or 0),
                  int(config.get("market_guard_days") or 0), float(config.get("market_guard_period_pct") or 0),
-                 float(config.get("market_swing_day_pct") or 0), float(config.get("market_swing_period_pct") or 0))
+                 float(config.get("market_swing_day_pct") or 0), float(config.get("market_swing_period_pct") or 0),
+                 bool(config.get("market_swing_closes_longs")))
 
 
 def read_tape(config: dict, now: datetime | None = None) -> Tape | None:

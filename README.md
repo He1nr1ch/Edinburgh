@@ -258,7 +258,7 @@ the email says so); the job times itself, each part and the whole, into a timing
 beside the book and the morning email. No order the desk chooses to make goes out before `worker_trade_from` (10:30 ET, when the opening
 spreads have narrowed; empty trades from the open), for the desk and the mirror account alike, and the Watcher's
 full passes start then too. Its stops do not wait: from the open the stop guard runs every pass and the stops are
-left at Alpaca, and the mirror follows a position they close; the side held against a market swing is closed from the open too. At that time it first closes any holding whose newest decision no longer backs its side, then
+left at Alpaca, and the mirror follows a position they close; the shorts held against a market swinging up are closed from the open too. At that time it first closes any holding whose newest decision no longer backs its side, then
 places the book's orders within the gross target, counting what is still held (`worker_place_book`),
 leaving out a name the desk's newest decision no longer backs, or whose live price is by then through its stop,
 nearer to it than `entry_min_stop_pct` (2%), within the minimum move of its target, or already run more than
@@ -295,8 +295,9 @@ running, and nothing new is opened against it, from the book or the bench: no
 long while it falls, no short while it rises. A position held keeps its own
 stop until the market swings: with SPY `market_swing_day_pct` (2%) from its
 last close, or `market_swing_period_pct` (4%) from its close five sessions
-back, the Watcher closes every position held against it, the shorts in a
-swing up and the longs in a swing down, at a profit or a loss, and a slot the bench cannot fill from the other side stays empty until
+back, the Watcher closes every short held against a swing up, at a profit or
+a loss (a swing down closes nothing, the longs keeping their own stops, unless
+`market_swing_closes_longs` is set), and a slot the bench cannot fill from the other side stays empty until
 the next book. A falling market is also when a net-long book is hedged, with
 SPY puts priced into the book as the calls of a net-short one are. A day past
 its limit against a week past its own (a bounce in a sell-off) holds nothing

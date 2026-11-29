@@ -37,7 +37,9 @@ def test_the_future_is_measured_from_the_cash_close_and_put_on_spy(cfg, monkeypa
     assert round(r.pct, 1) == -3.0 and round(r.tape.price, 2) == 679.0   # SPY's 700 moved by as much
     assert r.tape.direction == -1 and r.tape.swing == -1                 # past 1.5% and past 2% on the day
     assert "since Friday's close" in r.describe() and "implied SPY 679.00" in r.describe()
-    assert "no new longs would be opened and the longs held would be closed" in r.means()
+    assert r.means() == "Read as it stands, no new longs would be opened."     # a swing down closes nothing by default
+    kept = futures.read_overnight({**cfg, "market_swing_closes_longs": True}, now)
+    assert "no new longs would be opened and the longs held would be closed" in kept.means()
 
 
 @pytest.mark.unit

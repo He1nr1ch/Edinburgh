@@ -74,6 +74,7 @@ _ENV_OVERRIDES = {
     "TRADINGAGENTS_MARKET_GUARD_PERIOD_PCT": "market_guard_period_pct",
     "TRADINGAGENTS_MARKET_SWING_DAY_PCT":    "market_swing_day_pct",
     "TRADINGAGENTS_MARKET_SWING_PERIOD_PCT": "market_swing_period_pct",
+    "TRADINGAGENTS_MARKET_SWING_CLOSES_LONGS": "market_swing_closes_longs",
     "TRADINGAGENTS_EARNINGS_CALENDAR":       "earnings_calendar",
     "TRADINGAGENTS_EARNINGS_DAYS_AHEAD":     "earnings_days_ahead",
     "TRADINGAGENTS_BOOK_RISK":               "book_risk",
@@ -448,12 +449,15 @@ def build_default_config() -> dict:
         "market_guard_period_pct": 3.0,
         # The market swing (worker/market.py): SPY this far from its last close, or
         # this far from its close market_guard_days sessions back, is a market that
-        # has turned on one side of the book, and the Watcher closes what is held
-        # against it, at a profit or a loss: the shorts in a swing up, the longs in
-        # a swing down. Larger than the guard's limits, so a market that is merely
-        # running stops new positions before it closes old ones. 0 turns a reading off.
+        # has swung. A swing up has the Watcher close every short, at a profit or a
+        # loss. A swing down closes the longs only when market_swing_closes_longs is
+        # set: selling into one showed no edge over ten years of SPY, so by default
+        # the longs keep their own stops. Larger than the guard's limits, so a market
+        # that is merely running stops new positions before it closes old ones.
+        # 0 turns a reading off.
         "market_swing_day_pct": 2.0,
         "market_swing_period_pct": 4.0,
+        "market_swing_closes_longs": False,
         # The overnight futures (futures.py): while the market is shut the worker
         # reads the E-mini S&P 500 every futures_look_minutes, puts its move since
         # the cash close on SPY's last close, and judges that by the limits above.

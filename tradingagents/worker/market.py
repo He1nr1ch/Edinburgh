@@ -2,11 +2,16 @@
 
 The market guard (market_guard.py) stops the desk opening anything against a
 market that is running. This is the other half: the desk is married to no
-position, and when SPY has swung, past ``market_swing_day_pct`` on the day or
-``market_swing_period_pct`` over ``market_guard_days`` sessions, every position
-held against it is closed on the pass that sees it: the shorts in a swing up,
-the longs in a swing down, whether that takes a profit or cuts a loss. No
-model is asked: it is arithmetic on SPY.
+position, and when SPY has swung up, past ``market_swing_day_pct`` on the day or
+``market_swing_period_pct`` over ``market_guard_days`` sessions, every short
+is closed on the pass that sees it, whether that takes a profit or cuts a
+loss. No model is asked: it is arithmetic on SPY.
+
+A swing down closes nothing unless ``market_swing_closes_longs`` is set. Ten
+years of SPY showed no edge in selling the longs into one (right 51% of the
+time by the close, 47% five sessions on), and the desk's own sale of eighteen
+longs at the open of 2026-11-25 cost it about 2,000 by that close. The longs
+stay with their own stops.
 
 Like a stop, it acts from the open and is not held for the trading window
 (``worker_trade_from``): a market that has gapped two percent against a side
