@@ -56,6 +56,9 @@ echo "==> Pruning local images"
 eval "$PRUNE_IMAGES"
 
 echo "==> Deploying to Colossus"
+# The nightly database dump runs from heinrich's crontab on Colossus, outside
+# the containers (pg_dump lives on the host); each deploy refreshes its script.
+scp -q scripts/backup-db.sh "$COLOSSUS:edinburgh/backup-db.sh"
 ssh "$COLOSSUS" bash -s <<EOF
 set -euo pipefail
 # Fail before touching the running container: a bad pull or missing env
