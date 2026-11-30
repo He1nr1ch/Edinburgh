@@ -1,22 +1,25 @@
 #!/usr/bin/env bash
 #
-# backup-db.sh - Nightly dump of the Edinburgh feedback database
+# backup-db.sh - Nightly dump of the databases on Colossus
 # Usage: ./backup-db.sh        (run by heinrich's crontab on Colossus at 02:30)
 #
-# The feedback store (decisions, outcomes, agent scores, verdicts) is the one
-# thing on Colossus that cannot be regenerated. This dumps it with pg_dump,
-# keeps two weeks of dumps beside the app, and copies each one to the TrueNAS
-# share, where a year of them is kept.
+# Two databases, neither of which can be regenerated:
+#   edinburgh  the feedback store (decisions, outcomes, agent scores, verdicts)
+#   trading    Dublin's database, on the same Postgres
+# Each is dumped with pg_dump; two weeks of dumps are kept beside the app and
+# every one is copied to the TrueNAS share, where a year of them is kept.
 #
-# The database URL comes from the app's own env file, so there is no second
-# copy of the password to keep in step.
+# Edinburgh's URL comes from the app's own env file, so there is no second copy
+# of the password to keep in step. "trading" belongs to the heinrich role, which
+# Postgres admits over its local socket as the heinrich user, no password at all.
 #
-# Exit codes: 0 dumped and copied to the NAS; 3 dumped locally but the NAS
-# share is not mounted; anything else, the dump itself failed.
+# One database failing does not stop the other. Exit codes: 0 everything dumped
+# and copied to the NAS; 3 dumped locally but the NAS share is not mounted;
+# 1 at least one dump or copy failed.
 #
 # Restore a dump with:
 #   pg_restore --clean --if-exists --no-owner -d <database-url> <file>.dump
-set -euo pipefail
+set -uo pipefail
 umask 077   # the dumps hold the whole track record: heinrich's eyes only
 
 ENV_FILE="${EDINBURGH_ENV_FILE:-$HOME/edinburgh/.env}"
@@ -27,38 +30,61 @@ KEEP_NAS_DAYS=365
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 
-url=$(grep -E '^TRADINGAGENTS_FEEDBACK_DB_URL=' "$ENV_FILE" | tail -n 1 | cut -d= -f2-)
-if [[ $url != postgresql* ]]; then
-    log "ERROR: no Postgres TRADINGAGENTS_FEEDBACK_DB_URL in $ENV_FILE"
-    exit 1
-fi
-# The app's URL names SQLAlchemy's driver; libpq wants the plain scheme.
-url="${url/+psycopg/}"
+status=0
+fail() { log "ERROR: $*"; [[ $status -eq 0 || $status -eq 3 ]] && status=1; }
 
-mkdir -p "$LOCAL_DIR"
-name="edinburgh-$(date +%Y-%m-%d-%H%M).dump"
-tmp="$LOCAL_DIR/.$name.partial"
-trap 'rm -f "$tmp"' EXIT
-
-# Custom format: compressed, and pg_restore can pull out a single table.
-pg_dump --dbname="$url" --format=custom --file="$tmp"
-# A dump that cannot be read back is not a backup: have pg_restore walk the
-# whole archive before the file takes its final name.
-pg_restore --file=/dev/null "$tmp"
-mv "$tmp" "$LOCAL_DIR/$name"
-log "dumped $name ($(du -h "$LOCAL_DIR/$name" | cut -f1))"
-
-# Old dumps go only after a new one has landed.
-find "$LOCAL_DIR" -maxdepth 1 -name 'edinburgh-*.dump' -mtime +"$KEEP_LOCAL_DAYS" -delete
+mkdir -p "$LOCAL_DIR" || exit 1
+stamp=$(date +%Y-%m-%d-%H%M)
 
 # Only ever write to the real share: with the NAS unmounted the folder is an
 # empty directory on Colossus's own disk, and a copy there protects nothing.
+nas_up=1
 if ! mountpoint -q "$NAS_DIR"; then
-    log "ERROR: $NAS_DIR is not mounted; $name is on Colossus only"
-    exit 3
+    nas_up=0
+    status=3
+    log "ERROR: $NAS_DIR is not mounted; tonight's dumps are on Colossus only"
 fi
-cp "$LOCAL_DIR/$name" "$NAS_DIR/.$name.partial"
-cmp "$LOCAL_DIR/$name" "$NAS_DIR/.$name.partial"
-mv "$NAS_DIR/.$name.partial" "$NAS_DIR/$name"
-find "$NAS_DIR" -maxdepth 1 -name 'edinburgh-*.dump' -mtime +"$KEEP_NAS_DAYS" -delete
-log "copied $name to $NAS_DIR"
+
+# backup <name> <libpq connection string or URL>
+backup() {
+    local name=$1 conn=$2
+    local file="$name-$stamp.dump"
+    local tmp="$LOCAL_DIR/.$file.partial"
+
+    # Custom format: compressed, and pg_restore can pull out a single table.
+    # A dump that cannot be read back is not a backup: pg_restore walks the
+    # whole archive before the file takes its final name.
+    if ! pg_dump --dbname="$conn" --format=custom --file="$tmp" \
+        || ! pg_restore --file=/dev/null "$tmp"; then
+        rm -f "$tmp"
+        fail "$name: dump failed"
+        return
+    fi
+    mv "$tmp" "$LOCAL_DIR/$file"
+    log "dumped $file ($(du -h "$LOCAL_DIR/$file" | cut -f1))"
+    # Old dumps go only after a new one has landed.
+    find "$LOCAL_DIR" -maxdepth 1 -name "$name-*.dump" -mtime +"$KEEP_LOCAL_DAYS" -delete
+
+    [[ $nas_up -eq 1 ]] || return
+    if ! cp "$LOCAL_DIR/$file" "$NAS_DIR/.$file.partial" \
+        || ! cmp "$LOCAL_DIR/$file" "$NAS_DIR/.$file.partial" \
+        || ! mv "$NAS_DIR/.$file.partial" "$NAS_DIR/$file"; then
+        rm -f "$NAS_DIR/.$file.partial"
+        fail "$name: copy to $NAS_DIR failed; $file is on Colossus only"
+        return
+    fi
+    find "$NAS_DIR" -maxdepth 1 -name "$name-*.dump" -mtime +"$KEEP_NAS_DAYS" -delete
+    log "copied $file to $NAS_DIR"
+}
+
+url=$(grep -E '^TRADINGAGENTS_FEEDBACK_DB_URL=' "$ENV_FILE" | tail -n 1 | cut -d= -f2-)
+if [[ $url == postgresql* ]]; then
+    # The app's URL names SQLAlchemy's driver; libpq wants the plain scheme.
+    backup edinburgh "${url/+psycopg/}"
+else
+    fail "edinburgh: no Postgres TRADINGAGENTS_FEEDBACK_DB_URL in $ENV_FILE"
+fi
+
+backup trading "dbname=trading"
+
+exit $status
