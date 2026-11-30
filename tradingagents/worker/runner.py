@@ -36,14 +36,16 @@ ET = ZoneInfo("America/New_York")
 
 
 def default_duties() -> list[Duty]:
-    """The Watcher's guards, in order: stop, target, market swing and earnings (arithmetic, no model), news, then replacements."""
+    """The Watcher's guards, in order: stop, target, market swing and earnings (arithmetic, no model), news,
+    replacements, then the review of the hedge against the book as those have left it."""
     from tradingagents.worker.earnings import EarningsDuty
+    from tradingagents.worker.hedges import HedgeDuty
     from tradingagents.worker.market import MarketDuty
     from tradingagents.worker.news import WatcherDuty
     from tradingagents.worker.replace import ReplacementDuty
     from tradingagents.worker.stops import StopDuty, TargetDuty
 
-    return [StopDuty(), TargetDuty(), MarketDuty(), EarningsDuty(), WatcherDuty(), ReplacementDuty()]
+    return [StopDuty(), TargetDuty(), MarketDuty(), EarningsDuty(), WatcherDuty(), ReplacementDuty(), HedgeDuty()]
 
 
 def follow_mirror(config: dict, dry_run: bool, market_open: bool) -> None:
@@ -286,7 +288,7 @@ def place_book(config: dict, dry_run: bool = False) -> list[str]:
     ``max_positions``.
     """
     from tradingagents.book import load_rows
-    from tradingagents.hedge import held_from_row, is_hedge_row, kind_of, open_hedges, record_held
+    from tradingagents.hedge import is_hedge_row, open_hedges
     from tradingagents.web.data import latest_book
 
     with run_config(config):
@@ -349,6 +351,8 @@ def place_book(config: dict, dry_run: bool = False) -> list[str]:
         positions = sum(1 for h in account.holdings if h.symbol.upper() in held and h.asset_class == "us_equity")
         most = int(config.get("max_positions") or 0)
         placed = []
+        hedge_rows: list[dict] = []
+        opened: dict[str, float] = {}       # what this placement opens: ticker -> signed value
         waiting = set(open_now.values()) - closed
         rows = load_rows(book_path)
         # Best first: when the gross target leaves room for only some of the
@@ -361,35 +365,9 @@ def place_book(config: dict, dry_run: bool = False) -> list[str]:
             if o["ticker"].upper() in held | waiting:
                 continue
             if is_hedge_row(o):
-                # The SPY calls the job priced for a net-short book, or the puts
-                # for a net-long one in a falling market. They are the hedge
-                # ledger's business, not the Watcher's: it never adds them to
-                # its book, and its guards look at equities only.
-                contracts = abs(int(float(o["shares"])))
-                kind = kind_of(o["ticker"])
-                same = [h for h in hedged if kind_of(h.symbol) == kind]
-                if same:
-                    _log(config, now, "  hedge not bought: still hedged with "
-                         + ", ".join(f"{h.contracts} {h.symbol} until {h.expiry}" for h in same))
-                    continue
-                action = Action(o["ticker"], "open", "buy", contracts, f"the day's book ({book_path.name}): its SPY {kind} hedge")
-                why_not = refusal(action, market_open=market_open, paper=account.paper, pending=pending, config=config)
-                if why_not:
-                    _log(config, now, f"  hedge not bought: {why_not}")
-                    continue
-                if dry_run:
-                    _log(config, now, f"  dry run: would buy {contracts} {o['ticker']} (hedge)")
-                    placed.append(o["ticker"])
-                    continue
-                try:
-                    order_id = trading.submit_market_order(o["ticker"], contracts, "buy")
-                except Exception as exc:
-                    _log(config, now, f"  hedge failed: {o['ticker']}: {exc}")
-                    continue
-                state.record_order(o["ticker"], "open", "buy", contracts, order_id, now, action.reason)
-                record_held(ledger, held_from_row(o, today))
-                placed.append(o["ticker"])
-                _log(config, now, f"  bought {contracts} {o['ticker']} (hedge, order {order_id}); recorded in {ledger.name}")
+                # The hedge is bought last, against the book as it was placed
+                # and not as it was planned: see ``_place_hedge``.
+                hedge_rows.append(o)
                 continue
             if o["side"] not in ("long", "short"):
                 continue
@@ -432,6 +410,7 @@ def place_book(config: dict, dry_run: bool = False) -> list[str]:
             if dry_run:
                 _log(config, now, f"  dry run: would open {o['side']} {qty} {o['ticker']}")
                 placed.append(o["ticker"])
+                opened[o["ticker"]] = value if o["side"] == "long" else -value
                 gross += value
                 positions += 1
                 continue
@@ -442,11 +421,18 @@ def place_book(config: dict, dry_run: bool = False) -> list[str]:
                 continue
             state.record_order(o["ticker"], "open", action.side, qty, order_id, now, action.reason, stop=stop, decided=decided)
             state.book[o["ticker"].upper()] = {"placed_on": today, "side": o["side"], "value": value}
+            opened[o["ticker"]] = value if o["side"] == "long" else -value
             gross += value
             positions += 1
             placed.append(o["ticker"])
             _log(config, now, f"  opened {o['side']} {qty} {o['ticker']} at about {live:,.2f} (order {order_id})"
                  + (f"; {o['earnings']}" if o.get("earnings") else ""))
+        as_placed = {**{h.symbol: h.market_value for h in account.holdings
+                        if h.symbol.upper() in held and h.asset_class == "us_equity"}, **opened}
+        for o in hedge_rows:
+            if _place_hedge(o, config, now, state, as_placed, tape, hedged, book_path,
+                            market_open=market_open, paper=account.paper, pending=pending, dry_run=dry_run):
+                placed.append(o["ticker"])
         day["placed"] = placed
         if not dry_run:
             day["placed_at"] = now.isoformat()
@@ -460,6 +446,74 @@ def place_book(config: dict, dry_run: bool = False) -> list[str]:
             send_email(f"Edinburgh: the day's book, {len(placed)} order(s)",
                        "\n".join(f"- {t}" for t in placed) + f"\n\nfrom {book_path}", config)
         return placed
+
+
+def _hedge_needed(kind: str, positions: dict[str, float], today: str, tape) -> tuple[int | None, str]:
+    """The contracts of ``kind`` the book as placed calls for, and why when it calls for none.
+
+    None when that cannot be said (the market or the betas cannot be read):
+    the hedge is then bought as the job priced it, as it was before this check.
+    """
+    from tradingagents import hedge
+
+    if tape is None:
+        return None, ""
+    try:
+        exposure = hedge.exposure_of(positions, today)
+    except Exception as exc:
+        logger.warning("The book as placed could not be measured for its hedge: %s", exc)
+        return None, ""
+    if hedge.stands(kind, exposure, tape.price, tape.falling):
+        return hedge.contracts_for(exposure, tape.price, tape.falling), ""
+    return 0, hedge.why_gone(kind, exposure, tape.price, tape.falling)
+
+
+def _place_hedge(o: dict, config: dict, now: datetime, state: WorkerState, positions: dict[str, float], tape,
+                 hedged, book_path: Path, *, market_open: bool, paper: bool, pending: set[str], dry_run: bool) -> bool:
+    """Buy the book's hedge row, if the book as placed still calls for it; whether it was bought.
+
+    The SPY calls the job priced for a net-short book, or the puts for a
+    net-long one in a falling market. The job priced them for the book it
+    planned; what was placed can differ (on 2026-11-30 every short was refused
+    in a rising market and the call was bought all the same), so the hedge is
+    judged against the positions held and opened, and bought only for those.
+    They are the hedge ledger's business, not the book's: the Watcher never
+    replaces them, and reviews them on their own terms (worker/hedges.py).
+    """
+    from tradingagents.hedge import held_from_row, kind_of, record_held
+
+    today, ledger = now.strftime("%Y-%m-%d"), Path(config["hedge_ledger_path"])
+    contracts, kind = abs(int(float(o["shares"]))), kind_of(o["ticker"])
+    same = [h for h in hedged if kind_of(h.symbol) == kind]
+    if same:
+        _log(config, now, "  hedge not bought: still hedged with "
+             + ", ".join(f"{h.contracts} {h.symbol} until {h.expiry}" for h in same))
+        return False
+    needed, why = _hedge_needed(kind, positions, today, tape)
+    if needed == 0:
+        _log(config, now, f"  hedge not bought: {o['ticker']}: as placed, {why}")
+        return False
+    if needed is not None and needed < contracts:
+        _log(config, now, f"  hedge: {needed} of the {contracts} {o['ticker']} priced, for the book as placed")
+        contracts = needed
+    action = Action(o["ticker"], "open", "buy", contracts, f"the day's book ({book_path.name}): its SPY {kind} hedge")
+    why_not = refusal(action, market_open=market_open, paper=paper, pending=pending, config=config)
+    if why_not:
+        _log(config, now, f"  hedge not bought: {why_not}")
+        return False
+    if dry_run:
+        _log(config, now, f"  dry run: would buy {contracts} {o['ticker']} (hedge)")
+        return True
+    try:
+        order_id = trading.submit_market_order(o["ticker"], contracts, "buy")
+    except Exception as exc:
+        _log(config, now, f"  hedge failed: {o['ticker']}: {exc}")
+        return False
+    state.record_order(o["ticker"], "open", "buy", contracts, order_id, now, action.reason)
+    held = held_from_row(o, today)
+    record_held(ledger, replace(held, contracts=contracts, cost=round(held.cost * contracts / max(held.contracts, 1), 2)))
+    _log(config, now, f"  bought {contracts} {o['ticker']} (hedge, order {order_id}); recorded in {ledger.name}")
+    return True
 
 
 def _risk_as_held(config: dict, today: str) -> list[str]:

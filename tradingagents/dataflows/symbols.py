@@ -86,3 +86,11 @@ def safe_ticker_component(value: str, *, max_len: int = 32) -> str:
     if len(parts) > 2 or any(not part or set(part) <= {".", "-"} for part in parts):
         raise ValueError(f"ticker is not a plain symbol or pair: {value!r}")
     return "-".join(parts)
+
+
+_OCC = re.compile(r"^[A-Z]{1,6}\d{6}[CP]\d{8}$")
+
+
+def contract_multiplier(symbol: str) -> int:
+    """Shares a unit of ``symbol`` stands for: 100 for an option (an OCC symbol), which is quoted per share; else 1."""
+    return 100 if _OCC.match(str(symbol).upper()) else 1

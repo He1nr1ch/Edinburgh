@@ -272,6 +272,7 @@ def test_the_puts_of_the_book_are_bought_though_calls_are_still_held(tmp_path, m
     Path(cfg["hedge_ledger_path"]).write_text(json.dumps([{"symbol": "SPY261231C00730000", "contracts": 1,
                                                            "expiry": "2099-12-31", "bought_on": "2026-11-17", "cost": 900.0}]))
     runner, sent = _placing(monkeypatch, FALLING)
+    monkeypatch.setattr("tradingagents.hedge.exposure_of", lambda positions, day: 80_000.0)    # the book as placed is net long
 
     assert runner.place_book(cfg) == ["SPY261127P00710000"] and sent == [("SPY261127P00710000", 1, "buy")]
     assert [e["symbol"] for e in json.loads(Path(cfg["hedge_ledger_path"]).read_text())] == ["SPY261231C00730000", "SPY261127P00710000"]
@@ -352,7 +353,7 @@ def test_a_market_that_only_runs_or_cannot_be_read_closes_nothing_and_a_stopped_
 def test_the_watcher_runs_the_market_guard_after_the_stops_and_targets_and_before_the_news():
     from tradingagents.worker import runner
 
-    assert [d.name for d in runner.default_duties()] == ["stops", "targets", "market", "earnings", "watcher", "replace"]
+    assert [d.name for d in runner.default_duties()] == ["stops", "targets", "market", "earnings", "watcher", "replace", "hedge"]
 
 
 @pytest.mark.unit

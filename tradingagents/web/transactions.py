@@ -14,6 +14,7 @@ from datetime import date
 from collections.abc import Callable
 from pathlib import Path
 
+from tradingagents.dataflows.symbols import contract_multiplier
 from tradingagents.feedback.scoring import r_multiple, r_summary, risk_fraction
 from tradingagents.worker.state import OPENS, WorkerState, entry_day, held_side
 
@@ -50,10 +51,11 @@ def transactions_on(state: WorkerState, day: str, fills: dict[str, dict] | None 
         # The position's side, not the order's: a sell that opens is a short, a buy that closes was one.
         position = ("long" if side == "buy" else "short") if flow == "in" else ("long" if side == "sell" else "short")
         price = fill.get("filled_avg_price")
+        per = contract_multiplier(o["symbol"])      # an option is quoted per share, 100 to the contract
         row = {
             "time": o["at"][11:16], "at": o["at"], "ticker": o["symbol"], "action": label, "flow": flow,
             "kind": o["kind"], "order_side": side, "position": position, "qty": int(o["qty"]),
-            "price": price, "value": round(price * int(o["qty"]), 2) if price else None,
+            "price": price, "value": round(price * int(o["qty"]) * per, 2) if price else None,
             "status": fill.get("status", ""), "reason": o.get("reason", ""), "order_id": o.get("order_id", ""),
             "entry_price": None, "pnl": None, "pnl_pct": None, "stop": None, "risk_pct": None, "r": None,
             **_position(state, o, position, day),
@@ -63,7 +65,7 @@ def transactions_on(state: WorkerState, day: str, fills: dict[str, dict] | None 
             if entry and price:
                 direction = 1 if position == "long" else -1
                 row["entry_price"] = round(entry, 4)
-                row["pnl"] = round((price - entry) * int(o["qty"]) * direction, 2)
+                row["pnl"] = round((price - entry) * int(o["qty"]) * per * direction, 2)
                 row["pnl_pct"] = round((price / entry - 1) * 100 * direction, 2)
                 if config is not None:
                     stop = entry_stop(state, o, position, config, lookups)

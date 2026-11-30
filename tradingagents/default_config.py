@@ -47,6 +47,9 @@ _ENV_OVERRIDES = {
     "TRADINGAGENTS_ANALYST_VERDICTS":        "analyst_verdicts",
     "TRADINGAGENTS_ANALYST_BRIEFING":        "analyst_briefing",
     "TRADINGAGENTS_HEDGE_MONTHLY_RATIO":     "hedge_monthly_ratio",
+    "TRADINGAGENTS_HEDGE_REVIEW":            "hedge_review",
+    "TRADINGAGENTS_HEDGE_REVIEW_PCT":        "hedge_review_pct",
+    "TRADINGAGENTS_HEDGE_ROLL_SESSIONS":     "hedge_roll_sessions",
     "TRADINGAGENTS_MIN_TARGET_PCT":          "min_target_pct",
     "TRADINGAGENTS_MAX_POSITIONS":           "max_positions",
     "TRADINGAGENTS_DEFAULT_STOP_PCT":        "default_stop_pct",
@@ -356,6 +359,14 @@ def build_default_config() -> dict:
         # A net-short book is hedged with the one-week at-the-money SPY call,
         # unless the one-month call costs less than this many times the weekly.
         "hedge_monthly_ratio": 2.1,
+        # The Watcher's review of a hedge held (hedge.review, worker/hedges.py):
+        # sold once the book is no longer exposed the way it covers; rolled to
+        # the money when its value is up hedge_review_pct on its cost; kept when
+        # down that much while the book still needs it; and a monthly rolled
+        # with hedge_roll_sessions sessions or fewer left. 0 turns a reading off.
+        "hedge_review": True,
+        "hedge_review_pct": 25.0,
+        "hedge_roll_sessions": 5,
         # A call is sized only when its target is more than this far from the close
         # in its own direction (a long's above, a short's below); 0 takes every call.
         "min_target_pct": 5.0,

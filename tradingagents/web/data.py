@@ -145,7 +145,9 @@ def positions_view(holdings, decisions: dict[str, DecisionRef], default_stop_pct
     rows = []
     for h in holdings:
         ref = decisions.get(h.symbol.upper())
-        price = abs(h.market_value) / abs(h.qty) if h.qty else None
+        # An option's value is for 100 shares a contract and its entry is quoted per share.
+        per = 100 if h.asset_class == "us_option" else 1
+        price = abs(h.market_value) / abs(h.qty) / per if h.qty else None
         row = {
             "ticker": h.symbol, "side": h.side, "qty": h.qty, "market_value": h.market_value,
             "avg_entry_price": h.avg_entry_price, "price": price,

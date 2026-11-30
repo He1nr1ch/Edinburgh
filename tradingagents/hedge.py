@@ -18,6 +18,21 @@ quotes of the day.
 Once hedged, no more are bought: while a recorded hedge of the same kind
 has not expired, the plan buys nothing and reports how much of the exposure
 the options held cover.
+
+A hedge is not held to its expiry as a matter of course: an option loses value
+every day it is held, and one bought for a book that has since changed is
+time paid for with nothing to cover. :func:`review` says what becomes of a
+hedge held, and the Watcher asks it on every pass (worker/hedges.py):
+
+- the book is no longer exposed the way the hedge covers (a call with the
+  book no longer net short, a put with the market no longer falling): sold;
+- its value has risen ``hedge_review_pct`` on what it cost, and the book is
+  still exposed: rolled, the gain taken and a new one bought at the money;
+- its value has fallen that much, and the book is still exposed: kept, since
+  time alone takes a quarter off a weekly in two quiet days, and selling then
+  buys the same cover again at the spread;
+- a monthly with ``hedge_roll_sessions`` sessions or fewer left, where the
+  decay is steepest: rolled, or sold when the book no longer needs it.
 """
 
 from __future__ import annotations
@@ -74,6 +89,96 @@ def beta(stock: pd.Series, market: pd.Series) -> float:
     if len(joined) < 20:
         return 1.0      # too little history to say; count it as moving with the market
     return float(np.cov(joined.iloc[:, 0], joined.iloc[:, 1])[0, 1] / np.var(joined.iloc[:, 1], ddof=1))
+
+
+def underlying_of(symbol: str) -> str:
+    """The underlying of an OCC option symbol (SPY261120C00680000 is on SPY)."""
+    return symbol[:-15].upper()
+
+
+def stands(kind: str, exposure: float, spy_price: float, falling: bool) -> bool:
+    """Whether a book of this exposure is one a hedge of ``kind`` covers: what would have it bought today."""
+    return kind_for(exposure) == kind and contracts_for(exposure, spy_price, falling) > 0
+
+
+def why_gone(kind: str, exposure: float, spy_price: float, falling: bool) -> str:
+    """Why a book of this exposure no longer needs a hedge of ``kind``; "" while it does."""
+    if stands(kind, exposure, spy_price, falling):
+        return ""
+    if kind == "call" and exposure >= 0:
+        return f"the book is no longer net short (beta-weighted exposure {exposure:+,.0f}), so a rally does not hurt it"
+    if kind == "put" and exposure < 0:
+        return f"the book is no longer net long (beta-weighted exposure {exposure:+,.0f}), so a fall does not hurt it"
+    if kind == "put" and not falling:
+        return "the market is no longer falling"
+    return (f"the book's exposure ({exposure:+,.0f}) is under half a contract's {100 * spy_price:,.0f}, "
+            f"so the {kind} adds more exposure the other way than it covers")
+
+
+@dataclass(frozen=True)
+class Review:
+    """What becomes of a hedge held: ``sell`` it, ``roll`` it into a new one at the money, or ``keep`` it."""
+    verdict: str
+    why: str
+    noted: bool = False     # a keep worth saying once: the loss limit was reached and the hedge stays
+
+
+def review(gain_pct: float, sessions_left: int, monthly: bool, gone: str,
+           band_pct: float = 25.0, roll_sessions: int = 5) -> Review:
+    """Judge a hedge held, by arithmetic.
+
+    ``gain_pct`` is its value now against what it cost, ``sessions_left`` the
+    sessions to its expiry, ``gone`` why the book no longer needs it ("" while
+    it does). A limit of 0 turns that reading off.
+    """
+    if gone:
+        return Review("sell", f"{gone}; {gain_pct:+.0f}% on what it cost")
+    if monthly and roll_sessions > 0 and sessions_left <= roll_sessions:
+        return Review("roll", f"{sessions_left} session(s) to its expiry, where the decay is steepest, "
+                              f"and the book still needs it; {gain_pct:+.0f}% on what it cost")
+    if band_pct > 0 and gain_pct >= band_pct:
+        return Review("roll", f"up {gain_pct:+.0f}% on what it cost, past {band_pct:g}%: "
+                              "the gain is taken and the cover moved to the money")
+    if band_pct > 0 and gain_pct <= -band_pct:
+        return Review("keep", f"down {gain_pct:+.0f}% on what it cost, past {band_pct:g}%, "
+                              "but the book still needs it: kept", noted=True)
+    return Review("keep", "")
+
+
+_BETAS: dict[tuple[str, str], float] = {}   # (day, ticker) -> beta to SPY: a year of closes changes little in a day
+
+
+def betas_for(tickers: list[str], trade_date: str) -> dict[str, float]:
+    """Each ticker's beta to SPY over the year to ``trade_date``, worked out once a day a ticker."""
+    from tradingagents.dataflows.vendors.alpaca import get_closes
+
+    missing = [t for t in tickers if (trade_date, t) not in _BETAS]
+    if missing:
+        day = datetime.strptime(trade_date, "%Y-%m-%d")
+        start, end = (day - timedelta(days=365)).strftime("%Y-%m-%d"), (day + timedelta(days=1)).strftime("%Y-%m-%d")
+        spy = get_closes("SPY", start, end)
+        for stale in [k for k in _BETAS if k[0] != trade_date]:
+            del _BETAS[stale]
+        for t in missing:
+            _BETAS[(trade_date, t)] = beta(get_closes(t, start, end), spy)
+    return {t: _BETAS[(trade_date, t)] for t in tickers}
+
+
+def exposure_of(positions: dict[str, float], trade_date: str) -> float:
+    """The beta-weighted net value of ``positions`` (ticker -> signed value, a short negative)."""
+    positions = {t: v for t, v in positions.items() if v}
+    betas = betas_for(list(positions), trade_date)
+    return float(sum(v * betas[t] for t, v in positions.items()))
+
+
+def roll_quote(kind: str, spy_price: float, today: date, monthly_ratio: float = 2.1,
+               weekly_days: int = 7, monthly_days: int = 28) -> tuple[OptionQuote | None, str | None, str]:
+    """The option a hedge is rolled into: at the money now, weekly or monthly as a new hedge is chosen."""
+    from tradingagents.dataflows.vendors.alpaca.options import atm_option
+
+    weekly = atm_option("SPY", spy_price, today + timedelta(days=weekly_days), kind)
+    monthly = atm_option("SPY", spy_price, today + timedelta(days=monthly_days), kind)
+    return choose_expiry(weekly, monthly, monthly_ratio)
 
 
 def choose_expiry(weekly: OptionQuote | None, monthly: OptionQuote | None,
@@ -157,6 +262,30 @@ def record_held(ledger: Path, held: HeldHedge) -> HeldHedge:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
     return held
+
+
+def sync_ledger(ledger: Path, held: dict[str, tuple[int, float]], today: str, sold: set[str] = frozenset()) -> None:
+    """Bring the ledger in line with the account: ``held`` is symbol -> (contracts, cost) of the options there now.
+
+    An option held and not recorded (a roll bought it) is added as bought
+    today. An entry no longer held is dropped once it has expired, been sold
+    (``sold``), or was bought before today; one bought today and not yet in
+    the account may be an order still filling, and stays.
+    """
+    path = Path(ledger)
+    entries = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else []
+    kept = [e for e in entries
+            if e["expiry"] >= today and (e["symbol"] in held or (e["bought_on"] == today and e["symbol"] not in sold))]
+    known = {e["symbol"] for e in kept}
+    for symbol, (contracts, cost) in held.items():
+        if symbol not in known:
+            from tradingagents.dataflows.vendors.alpaca.options import expiry_of
+
+            kept.append({"symbol": symbol, "contracts": contracts, "expiry": expiry_of(symbol).isoformat(),
+                         "bought_on": today, "cost": round(cost, 2)})
+    if kept != entries:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(kept, indent=2) + "\n", encoding="utf-8")
 
 
 def record_hedge(ledger: Path, plan: Hedge, bought_on: str) -> HeldHedge:

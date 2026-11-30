@@ -263,8 +263,11 @@ places the book's orders within the gross target, counting what is still held (`
 leaving out a name the desk's newest decision no longer backs, or whose live price is by then through its stop,
 nearer to it than `entry_min_stop_pct` (2%), within the minimum move of its target, or already run more than
 `entry_max_run_pct` (5%) its own way from the close it was sized on, and counting its shares at the live price,
-buys the hedge's calls unless the ledger shows calls still held, and records the
-ones it buys in the ledger; the Watcher's guards look at equities only. Then
+buys the hedge's calls unless the ledger shows calls still held or the book as placed (not as planned)
+no longer calls for them, and records the ones it buys in the ledger. A hedge held is reviewed on every pass
+(`hedge_review`): sold once the book is no longer exposed the way it covers, rolled to the money when its value
+is up `hedge_review_pct` (25%) on its cost, kept when down that much while the book still needs it, and a
+monthly rolled with `hedge_roll_sessions` (5) sessions or fewer left. Then
 the Watcher runs over the account's equity positions until the close, with
 four guards on every pass. The stop guard and the target guard close a
 position through its stop (the Risk Manager's or the Trader's as the desk gave it, or the 2% default
