@@ -209,7 +209,9 @@ ledger, so later runs do not hedge again until they expire.
 `tradingagents worker` is the always-on desk. Its sweep runs around the clock
 (`sweep.py`): the held positions first, then the watchlist (`daily_watchlist`,
 `~/.tradingagents/watchlists/sp500.txt`, seeded from the repo's copy and refreshed from
-Wikipedia when a month old) least recently analysed first, by a pool of processes that each
+Wikipedia when a month old) with the names likeliest to make the book first (`promise.py`: by each
+name's last three calls' expected moves and its mean daily range; `sweep_by_promise` false puts
+the least recently analysed first), by a pool of processes that each
 take `sweep_round_size` tickers and, the moment they are done, the next: `daily_parts` (five)
 processes outside market hours and `daily_parts_market_hours` (two) during them, when the
 smaller pool leaves the Watcher's calls a short queue; the sweep's processes also run at a

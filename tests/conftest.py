@@ -75,6 +75,14 @@ def _no_calendar_or_book_risk():
 _no_calendar_or_book_risk()
 
 
+def _no_promise_ranking():
+    """Nor do their sweeps rank the queue, which asks Alpaca for every name's bars; its own tests do."""
+    os.environ["TRADINGAGENTS_SWEEP_BY_PROMISE"] = "false"
+
+
+_no_promise_ranking()
+
+
 def pytest_configure(config):
     for marker in ("unit", "integration", "smoke"):
         config.addinivalue_line("markers", f"{marker}: {marker}-level tests")

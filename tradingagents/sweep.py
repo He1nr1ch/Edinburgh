@@ -1,8 +1,8 @@
 """The sweep that never stops: the watchlist analysed around the clock, the Watcher first.
 
 The worker drives it with :meth:`Sweep.tick` on every turn of its loop. A
-cycle analyses the held positions first, then the watchlist least recently
-analysed first, and when the session's close arrives (the last trading day
+cycle analyses the held positions first, then the watchlist with the names
+likeliest to make the book first (see promise.py), and when the session's close arrives (the last trading day
 changes) the cycle restarts on the holdings against the new close, which is
 when a fresh review matters most. A cycle that ends has analysed every name
 on its close, and the sweep then waits for the next close: it never goes
@@ -44,6 +44,7 @@ from datetime import datetime
 from pathlib import Path
 
 from tradingagents.daily import ensure_watchlist, order_tickers, watchlist_tickers
+from tradingagents.promise import promise_for
 
 logger = logging.getLogger(__name__)
 
@@ -190,9 +191,11 @@ class Sweep:
                                "ended": datetime.now().astimezone().isoformat(timespec="seconds")}
         self.date, self.cycle, self.round_no, self.analysed_this_cycle = date, self.cycle + 1, 0, 0
         self.rounds, self.retried, self.waiting = [], [], False
-        self.queue = order_tickers(watchlist, holdings, last_analysed, date)
-        logger.info("Sweep cycle %d on %s's close: %d held positions first, then %d of the watchlist.",
-                    self.cycle, date, len(holdings), len(self.queue) - len(holdings))
+        promise = promise_for(self.config, watchlist, date)
+        self.queue = order_tickers(watchlist, holdings, last_analysed, date, promise)
+        logger.info("Sweep cycle %d on %s's close: %d held positions first, then %d of the watchlist, %s.",
+                    self.cycle, date, len(holdings), len(self.queue) - len(holdings),
+                    "the likeliest book names first" if promise else "the least recently analysed first")
         self._save()
 
     def _start_run(self, market_open: bool) -> None:

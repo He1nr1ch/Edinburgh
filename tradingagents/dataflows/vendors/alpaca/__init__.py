@@ -6,6 +6,7 @@ financial statements; those come from SEC EDGAR.
 
 from tradingagents.dataflows.vendors.alpaca.identity import get_asset_profile
 from tradingagents.dataflows.vendors.alpaca.market import (
+    daily_bars,
     get_closes,
     get_indicators,
     get_market_snapshot,

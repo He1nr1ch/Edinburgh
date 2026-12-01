@@ -436,3 +436,17 @@ def test_a_call_is_opened_only_at_a_price_the_desk_would_still_take(tmp_path, mo
     assert "not placed: RAN: the price 106.00 has already run +6.0% its way from the 100.00 close" in log
     aph = WorkerState.load(cfg["worker_state_path"]).orders[-1]
     assert aph["stop"] == 73.0                                               # the newest decision's stop, the one the Watcher holds it to
+
+
+@pytest.mark.unit
+def test_the_queue_runs_the_likeliest_book_names_first_after_the_holdings():
+    from tradingagents.daily import order_tickers
+
+    watchlist = ["AAPL", "MSFT", "GD", "JPM", "XOM", "T"]
+    last = {"AAPL": "2026-11-06", "MSFT": "2026-11-04", "JPM": "2026-11-05", "T": "2026-11-03"}   # GD and XOM never analysed
+    promise = {"AAPL": 1.2, "MSFT": 0.4, "JPM": 0.9, "T": 0.4, "GD": 0.0, "XOM": 1.5}
+    # The holdings, then the names nothing is known of in the watchlist's order, then by promise;
+    # MSFT and T are equal and go least recently analysed first.
+    assert order_tickers(watchlist, ["jpm"], last, promise=promise) == ["JPM", "GD", "XOM", "AAPL", "T", "MSFT"]
+    # No ranking (the bars could not be had): the least recently analysed first, as before.
+    assert order_tickers(watchlist, ["jpm"], last, promise={}) == ["JPM", "GD", "XOM", "T", "MSFT", "AAPL"]

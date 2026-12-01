@@ -220,6 +220,36 @@ def latest_closes(symbols: list[str], start_date: str, end_date: str) -> dict[st
             for symbol in spellings}
 
 
+def daily_bars(symbols: list[str], start_date: str, end_date: str) -> pd.DataFrame:
+    """Daily bars of many stocks from ``start_date`` up to, not including, ``end_date``.
+
+    One row a symbol a session: ``symbol``, ``day``, ``high``, ``low``,
+    ``close``, asked of Alpaca for ``CLOSES_BATCH`` stocks a request as
+    :func:`latest_closes` is. A batch Alpaca refuses is left out; coins are
+    not asked for.
+    """
+    columns = ["symbol", "day", "high", "low", "close"]
+    start = datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=UTC)
+    end = datetime.strptime(end_date, "%Y-%m-%d").replace(tzinfo=UTC)
+    stocks = list(dict.fromkeys(c for c in (normalize_symbol(s) for s in symbols) if not is_crypto_symbol(c)))
+    frames = []
+    for i in range(0, len(stocks) if end > start else 0, CLOSES_BATCH):
+        batch = stocks[i:i + CLOSES_BATCH]
+        request = StockBarsRequest(symbol_or_symbols=batch, timeframe=TimeFrame.Day, start=start, end=end,
+                                   adjustment=Adjustment.ALL, feed=common.data_feed())
+        bars = common.call(lambda request=request: common.stock_client().get_stock_bars(request),
+                           f"bars for {len(batch)} symbols")
+        frame = None if bars is None else bars.df
+        if frame is None or frame.empty:
+            continue
+        frame = frame.reset_index()
+        days = pd.to_datetime(frame["timestamp"], utc=True).dt.tz_convert(MARKET_TZ).dt.tz_localize(None).dt.normalize()
+        frame = frame.assign(day=days)
+        frame = frame[(frame["day"] >= pd.to_datetime(start_date)) & (frame["day"] < pd.to_datetime(end_date))]
+        frames.append(frame.dropna(subset=["close"])[columns])
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=columns)
+
+
 def intraday_bars(symbol: str, start: str, end: str, minutes: int = 15) -> pd.DataFrame:
     """``minutes``-minute bars from ``start`` through ``end`` (dates, inclusive), stamped in New York time.
 

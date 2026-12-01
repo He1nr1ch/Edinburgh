@@ -59,6 +59,7 @@ _ENV_OVERRIDES = {
     "TRADINGAGENTS_DAILY_BOOK_TIME":         "daily_book_time",
     "TRADINGAGENTS_DAILY_PARTS_MARKET_HOURS": "daily_parts_market_hours",
     "TRADINGAGENTS_SWEEP_ROUND_SIZE":        "sweep_round_size",
+    "TRADINGAGENTS_SWEEP_BY_PROMISE":        "sweep_by_promise",
     "TRADINGAGENTS_SWEEP_RUN_TIMEOUT_MINUTES": "sweep_run_timeout_minutes",
     "TRADINGAGENTS_SWEEP_FAILURE_PAUSE_MINUTES": "sweep_failure_pause_minutes",
     "TRADINGAGENTS_DECISION_MAX_AGE_DAYS":   "decision_max_age_days",
@@ -402,6 +403,12 @@ def build_default_config() -> dict:
         "daily_watchlist": os.path.join(_TRADINGAGENTS_HOME, "watchlists", "sp500.txt"),
         "daily_parts_market_hours": 2,
         "sweep_round_size": 2,
+        # After the holdings the queue runs the names likeliest to make the book
+        # first: by their own recent calls' expected moves and how much the
+        # stock moves (see promise.py). A weeknight reaches about 360 of the
+        # 503, and this chooses which. False puts the least recently analysed
+        # first, as it was.
+        "sweep_by_promise": True,
         # A run still at work after this many minutes is ended and its tickers
         # queued once more (a run takes about half an hour; 0 never ends one).
         "sweep_run_timeout_minutes": 120,

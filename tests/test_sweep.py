@@ -343,3 +343,14 @@ def test_a_run_that_exits_with_an_error_part_way_queues_its_undecided_tickers_on
 
     assert s.analysed_this_cycle == 1 and s.retried == [second] and not s.held()
     assert second in s.queue + [t for r in s.runs for t in r.tickers]
+
+
+@pytest.mark.unit
+def test_a_cycle_queues_the_likeliest_book_names_before_the_rest(cfg, monkeypatch):
+    monkeypatch.setattr(sw, "promise_for", lambda config, tickers, date: {"T03": 1.4, "T07": 0.9, "T00": 0.2})
+    last = {f"T{i:02d}": "2026-11-06" for i in range(12)}
+    s = sw.Sweep(cfg)
+    s.tick("2026-11-09", market_open=True, holdings=["T05"], last_analysed=last)
+
+    assert FakeProc.live[0].tickers() == ["T05", "T03"]          # the holding, then the highest promise
+    assert s.queue[:3] == ["T07", "T00", "T01"]                  # then by promise, then the watchlist's order

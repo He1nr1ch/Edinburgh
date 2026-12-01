@@ -33,18 +33,28 @@ def run_ids_for(date: str, parts: int, tag: str = "daily") -> list[str]:
 
 
 def order_tickers(watchlist: list[str], holdings: list[str], last_analysed: dict[str, str],
-                  date: str | None = None) -> list[str]:
-    """The cycle's order: the held positions first, then the watchlist least recently analysed first.
+                  date: str | None = None, promise: dict[str, float] | None = None) -> list[str]:
+    """The cycle's order: the held positions first, then the watchlist, the likeliest book names first.
 
     A holding already analysed on ``date`` (this cycle's close) is not reviewed
-    again; it takes its place by recency with the rest. A ticker never analysed
-    comes before any that has been; ties keep the watchlist's order.
+    again; it takes its place with the rest. A ticker never analysed comes
+    before any that has been, since nothing is known of it. The rest go by
+    ``promise`` (see promise.py), highest first, so the names a short night
+    leaves out are the least likely to have made the book; equal promise, or
+    none given, puts the least recently analysed first, and ties keep the
+    watchlist's order.
     """
+    promise = promise or {}
     held = [t for t in dict.fromkeys(h.upper() for h in holdings)
             if not (date and last_analysed.get(t) == date)]
     rest = [t for t in watchlist if t.upper() not in held]
     position = {t: i for i, t in enumerate(rest)}
-    rest.sort(key=lambda t: (last_analysed.get(t.upper(), ""), position[t]))
+
+    def key(t):
+        last = last_analysed.get(t.upper(), "")
+        return (bool(last), -promise.get(t.upper(), 0.0) if last else 0.0, last, position[t])
+
+    rest.sort(key=key)
     return held + rest
 
 
@@ -154,7 +164,10 @@ def run_daily(config: dict, equity: float, date: str | None = None, parts: int |
     if holdings is None:
         holdings = [h.symbol for h in trading.get_account().holdings if h.asset_class == "us_equity"]
     last = {t: refs[0].date for t, refs in all_decisions(Path(config["results_dir"])).items()}
-    tickers = order_tickers(watchlist_tickers(watchlist), holdings, last)
+    from tradingagents.promise import promise_for
+
+    names = watchlist_tickers(watchlist)
+    tickers = order_tickers(names, holdings, last, promise=promise_for(config, names, date))
     started = datetime.now().astimezone()
     deadline = _parse_deadline(config.get("daily_deadline"), started)
     timing = {"date": date, "tickers": len(tickers), "holdings": len(holdings), "parts": {},
