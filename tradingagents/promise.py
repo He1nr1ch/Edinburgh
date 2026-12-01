@@ -71,12 +71,14 @@ def mean_ranges(bars, sessions: int = RANGE_SESSIONS) -> dict[str, float]:
     return {symbol: float(value) for symbol, value in spread.groupby(last["symbol"]).mean().dropna().items()}
 
 
-def recent_moves(results_dir: Path, bars, as_of: str, min_target_pct: float, calls: int = RECENT_CALLS) -> dict[str, float]:
+def recent_moves(results_dir: Path, bars, as_of: str, min_target_pct: float, calls: int = RECENT_CALLS,
+                 min_price: float = 0.0) -> dict[str, float]:
     """Each ticker's mean expected move over its last ``calls`` decisions up to ``as_of``.
 
     A decision's move is from the close of its own date to its target, in its
     own direction; one the book would not take (a Hold, a target under the
-    floor, a ceiling of nought, already through its stop) counts as nought.
+    floor, a ceiling of nought, already through its stop, a stock under the
+    minimum price) counts as nought.
     A decision whose close is not in ``bars`` is left out.
     """
     from tradingagents.sizing import call_from_state, worth_trading
@@ -106,7 +108,7 @@ def recent_moves(results_dir: Path, bars, as_of: str, min_target_pct: float, cal
                 call = call_from_state(json.loads(ref.path.read_text(encoding="utf-8")), ticker, ref.date)
             except (OSError, ValueError):
                 continue
-            taken = not worth_trading(call, close, min_target_pct) and (call.ceiling_pct or 0) > 0
+            taken = not worth_trading(call, close, min_target_pct, min_price) and (call.ceiling_pct or 0) > 0
             moves.append((call.target_move_pct(close) or 0.0) if taken else 0.0)
             if len(moves) == calls:
                 break
@@ -132,7 +134,8 @@ def promise_for(config: dict, tickers: list[str], as_of: str) -> dict[str, float
         if bars.empty:
             logger.warning("No bars to rank the sweep's queue by; it keeps the least recently analysed first.")
             return {}
-        moves = recent_moves(Path(config["results_dir"]), bars, as_of, float(config.get("min_target_pct") or 0))
+        moves = recent_moves(Path(config["results_dir"]), bars, as_of, float(config.get("min_target_pct") or 0),
+                             min_price=float(config.get("min_price") or 0))
         scores = promise_scores(moves, mean_ranges(bars))
         return {t.upper(): scores.get(t.upper(), 0.0) for t in tickers}
     except Exception as exc:

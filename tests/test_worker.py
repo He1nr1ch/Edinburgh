@@ -520,3 +520,20 @@ def test_the_days_record_keeps_every_build_that_ran_in_the_session(tmp_path, mon
         runner.run_day(cfg, None, [], 5)
     (record,) = [d["build"] for d in WorkerState.load(cfg["worker_state_path"]).days.values()]
     assert record.startswith("1.2026.11.11.19 (d668d94); then 1.2026.11.13.12 (4fc228e) from ") and record.count("then") == 1
+
+
+@pytest.mark.unit
+def test_a_stock_now_under_the_minimum_price_is_not_opened_or_added_to():
+    from tradingagents.worker.policy import stale_levels
+
+    # Sized on a 5.40 close, 4.80 at the open: not opened, long or short.
+    assert stale_levels("long", 4.80, 4.50, 6.50, 5, min_price=5) == "the price 4.80 is under the 5.00 minimum"
+    assert stale_levels("short", 4.80, 5.20, 3.50, 5, min_price=5) == "the price 4.80 is under the 5.00 minimum"
+    assert stale_levels("long", 5.40, 5.00, 6.50, 5, min_price=5) is None
+    assert stale_levels("long", 4.80, 4.50, 6.50, 5) is None                          # no minimum set
+    # A held name that has fallen under it is not added to on good news.
+    cheap = Holding("PNY", 400, 1_800.0, 6.0, "us_equity")                            # 4.50 a share now
+    assert CONFIG["min_price"] == 5.0 and action_for(cheap, "high", "favorable", True, 100_000, CONFIG, "why") is None
+    assert action_for(cheap, "high", "favorable", True, 100_000, {**CONFIG, "min_price": 0}, "why") == Action("PNY", "add", "buy", 100, "why")
+    # It can still be sold: the rule opens nothing, it does not trap a position.
+    assert action_for(cheap, "high", "adverse", True, 100_000, CONFIG, "why").kind == "exit"

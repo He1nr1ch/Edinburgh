@@ -46,7 +46,7 @@ class ReplacementChoice(Envelope):
 def candidates(bench: list[dict], held: set[str], used: set[str], min_target_pct: float,
                net_value: float = 0.0, today: str | None = None, default_stop_pct: float = 2.0,
                min_stop_pct: float = 0.0, max_run_pct: float = 0.0, decisions: dict | None = None,
-               barred: str | None = None) -> list[dict]:
+               barred: str | None = None, min_price: float = 0.0) -> list[dict]:
     """Bench rows still worth opening now, best first.
 
     Not held, not used, not on the ``barred`` side (the one the market is
@@ -64,7 +64,7 @@ def candidates(bench: list[dict], held: set[str], used: set[str], min_target_pct
         if turned or target is None:
             continue
         price = latest_price(t)
-        if stale_levels(row["side"], price, stop, target, min_target_pct, min_stop_pct, _number(row.get("price")), max_run_pct):
+        if stale_levels(row["side"], price, stop, target, min_target_pct, min_stop_pct, _number(row.get("price")), max_run_pct, min_price):
             continue
         row = {**row, "stop": stop if stop is not None else "", "target": target, "decided": decided or ""}
         side = 1 if row["side"] == "long" else -1
@@ -135,7 +135,8 @@ class ReplacementDuty:
                                  float(context.config.get("entry_min_stop_pct") or 0),
                                  float(context.config.get("entry_max_run_pct") or 0),
                                  data.find_decisions(Path(context.config["results_dir"])),
-                                 barred=tape.barred if tape else None)
+                                 barred=tape.barred if tape else None,
+                                 min_price=float(context.config.get("min_price") or 0))
             if not options:
                 findings.append(Finding(self.name, ticker, "notable", f"{ticker} left the book; no replacement on the bench",
                                         f"bench {bench_path.name if bench_path else 'missing'}; none still clears the rules"

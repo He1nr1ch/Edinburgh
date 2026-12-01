@@ -214,3 +214,22 @@ def test_a_call_already_through_the_desks_stop_is_not_taken():
     book = size_book([fdx, cohr], prices, 100_000, min_target_pct=5)
     assert book.orders == [] and all("through the desk's stop" in why for _, why in book.skipped)
     assert bench_for([fdx, cohr], prices, set(), 5, 10) == []
+
+
+@pytest.mark.unit
+def test_no_stock_under_the_minimum_price_is_traded_on_either_side():
+    from tradingagents.sizing import bench_for, worth_trading
+
+    cheap_long, cheap_short = Call("PNY", "Buy", 5, target=6.0), Call("SUB", "Sell", 5, target=3.0)
+    assert worth_trading(cheap_long, 4.99, 5, min_price=5) == "the price 4.99 is under the 5.00 minimum"
+    assert "under the 5.00 minimum" in worth_trading(cheap_short, 4.0, 5, min_price=5)
+    assert worth_trading(Call("FIV", "Buy", 5, target=6.0), 5.0, 5, min_price=5) is None      # at the minimum is not under it
+    assert worth_trading(cheap_long, 4.99, 5) is None and worth_trading(cheap_long, 4.99, 5, min_price=0) is None
+
+    calls = [cheap_long, cheap_short, Call("OK", "Overweight", 5, target=60.0)]
+    prices = {"PNY": 4.5, "SUB": 4.0, "OK": 50.0}
+    book = size_book(calls, prices, 100_000, min_target_pct=5, min_price=5)
+    assert [o.ticker for o in book.orders] == ["OK"]
+    assert dict(book.skipped) == {"PNY": "the price 4.50 is under the 5.00 minimum", "SUB": "the price 4.00 is under the 5.00 minimum"}
+    assert [c.ticker for c in bench_for(calls, prices, set(), 5, 10, min_price=5)] == ["OK"]
+    assert {o.ticker for o in size_book(calls, prices, 100_000, min_target_pct=5).orders} == {"PNY", "SUB", "OK"}

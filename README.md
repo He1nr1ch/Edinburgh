@@ -266,7 +266,10 @@ left at Alpaca, and the mirror follows a position they close; the shorts held ag
 places the book's orders within the gross target, counting what is still held (`worker_place_book`),
 leaving out a name the desk's newest decision no longer backs, or whose live price is by then through its stop,
 nearer to it than `entry_min_stop_pct` (2%), within the minimum move of its target, or already run more than
-`entry_max_run_pct` (5%) its own way from the close it was sized on, and counting its shares at the live price,
+`entry_max_run_pct` (5%) its own way from the close it was sized on, and counting its shares at the live price.
+No stock under `min_price` ($5) is traded, long or short: it is not sized into the book or the bench, and not opened,
+taken as a replacement or added to at a live price under it; a position held that falls under it keeps its stop.
+The placement then
 buys the hedge's calls unless the ledger shows calls still held or the book as placed (not as planned)
 no longer calls for them, and records the ones it buys in the ledger. A hedge held is reviewed on every pass
 (`hedge_review`): sold once the book is no longer exposed the way it covers, rolled to the money when its value

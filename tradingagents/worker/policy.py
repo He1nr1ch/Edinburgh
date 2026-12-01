@@ -39,6 +39,8 @@ def action_for(holding: Holding, materiality: str, direction: str, surprise: boo
         return Action(holding.symbol, "trim", _closing_side(holding), trim, reason) if trim >= 1 else None
     if direction == "favorable" and materiality == "high":
         price = abs(holding.market_value) / qty if qty else 0
+        if 0 < price < float(config.get("min_price") or 0):
+            return None         # no stock under the minimum price is bought or shorted, a held one included
         room = equity * config["worker_position_cap_pct"] / 100 - abs(holding.market_value)
         add = min(math.floor(qty * config["worker_add_fraction"]), math.floor(room / price) if price else 0)
         return Action(holding.symbol, "add", _opening_side(holding), add, reason) if add >= 1 else None
@@ -47,8 +49,11 @@ def action_for(holding: Holding, materiality: str, direction: str, surprise: boo
 
 def stale_levels(side: str, price: float | None, stop: float | None, target: float | None,
                  min_target_pct: float, min_stop_pct: float = 0.0, close: float | None = None,
-                 max_run_pct: float = 0.0) -> str | None:
+                 max_run_pct: float = 0.0, min_price: float = 0.0) -> str | None:
     """Why a call sized at an earlier price is not opened at ``price`` now, or None when it still stands.
+
+    A stock now under ``min_price`` is not opened, whatever it closed at
+    (the user's rule: no stock under $5 is traded).
 
     The book and the bench are built on the last close and opened hours, and
     on a Monday days, later, while the stop and the target stay where the
@@ -59,10 +64,13 @@ def stale_levels(side: str, price: float | None, stop: float | None, target: flo
     way from the ``close`` it was sized on that the move the desk called has
     largely happened without it.
     """
-    from tradingagents.sizing import through_stop
+    from tradingagents.sizing import through_stop, under_minimum
 
     if not price:
         return "no live price"
+    cheap = under_minimum(price, min_price)
+    if cheap:
+        return cheap
     d = 1 if side == "long" else -1
     if through_stop(d, price, stop):
         return f"the price {price:,.2f} is already through its stop {stop:,.2f}"

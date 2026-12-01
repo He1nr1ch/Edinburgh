@@ -65,9 +65,18 @@ def through_stop(side: int, price: float | None, stop: float | None) -> bool:
     return bool(side and price and stop and (stop - price) * side >= 0)
 
 
-def worth_trading(call: Call, close: float | None, min_target_pct: float) -> str | None:
+def under_minimum(price: float | None, min_price: float) -> str | None:
+    """Why a stock at ``price`` is not traded, or None: the user's rule, no stock under ``min_price`` (2026-12-01)."""
+    if min_price > 0 and price and price < min_price:
+        return f"the price {price:,.2f} is under the {min_price:,.2f} minimum"
+    return None
+
+
+def worth_trading(call: Call, close: float | None, min_target_pct: float, min_price: float = 0.0) -> str | None:
     """Why ``call`` is not taken, or None when it is.
 
+    A stock whose close is under ``min_price`` is not traded on either side
+    (the user's rule: "DO NOT TRADE ANY STOCKS under $5"); 0 sets no minimum.
     A call whose close is already through the desk's own stop is not taken:
     the desk named the price at which its case is wrong, and the market is
     past it. (Opened anyway, it would carry the default stop in place of the
@@ -76,6 +85,9 @@ def worth_trading(call: Call, close: float | None, min_target_pct: float) -> str
     A call with no target, or one on the wrong side, has no expected profit
     to show and is not taken either.
     """
+    cheap = under_minimum(close, min_price)
+    if cheap:
+        return cheap
     if through_stop(SIDE.get(call.rating, 0), close, call.stop):
         return f"already through the desk's stop ({call.stop:,.2f} against a close of {close:,.2f})"
     if min_target_pct <= 0:
@@ -182,7 +194,7 @@ def best_calls(calls: list[Call], prices: dict[str, float], n: int) -> list[Call
 
 
 def bench_for(calls: list[Call], prices: dict[str, float], chosen: set[str],
-              min_target_pct: float, n: int) -> list[Call]:
+              min_target_pct: float, n: int, min_price: float = 0.0) -> list[Call]:
     """The ``n`` best calls after the book, long or short together, by expected move.
 
     The user's rule: a short list of replacements ready for the day, for the
@@ -190,14 +202,14 @@ def bench_for(calls: list[Call], prices: dict[str, float], chosen: set[str],
     the floor and are not in the book qualify.
     """
     pool = [c for c in calls if SIDE.get(c.rating) and c.ticker not in chosen
-            and prices.get(c.ticker) and worth_trading(c, prices[c.ticker], min_target_pct) is None]
+            and prices.get(c.ticker) and worth_trading(c, prices[c.ticker], min_target_pct, min_price) is None]
     pool.sort(key=lambda c: (-(c.target_move_pct(prices[c.ticker]) or 0.0), c.ticker))
     return pool[:n]
 
 
 def size_book(calls: list[Call], prices: dict[str, float], equity: float,
               gross_pct: float = 75.0, cap_pct: float = 10.0, min_target_pct: float = 0.0,
-              max_positions: int = 0, default_stop_pct: float = 2.0) -> Book:
+              max_positions: int = 0, default_stop_pct: float = 2.0, min_price: float = 0.0) -> Book:
     """The book for ``equity`` in whole shares at ``prices``.
 
     Calls whose target is under ``min_target_pct`` from the close are left out
@@ -215,7 +227,7 @@ def size_book(calls: list[Call], prices: dict[str, float], equity: float,
     for c in calls:
         if not SIDE.get(c.rating):
             continue
-        why_not = worth_trading(c, prices.get(c.ticker), min_target_pct)
+        why_not = worth_trading(c, prices.get(c.ticker), min_target_pct, min_price)
         if why_not:
             book.skipped.append((c.ticker, why_not))
         elif not (c.ceiling_pct or 0) > 0:

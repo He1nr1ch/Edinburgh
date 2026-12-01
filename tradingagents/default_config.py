@@ -52,6 +52,7 @@ _ENV_OVERRIDES = {
     "TRADINGAGENTS_HEDGE_REVIEW_PCT":        "hedge_review_pct",
     "TRADINGAGENTS_HEDGE_ROLL_SESSIONS":     "hedge_roll_sessions",
     "TRADINGAGENTS_MIN_TARGET_PCT":          "min_target_pct",
+    "TRADINGAGENTS_MIN_PRICE":               "min_price",
     "TRADINGAGENTS_MAX_POSITIONS":           "max_positions",
     "TRADINGAGENTS_DEFAULT_STOP_PCT":        "default_stop_pct",
     "TRADINGAGENTS_GROSS_PCT":               "gross_pct",
@@ -379,6 +380,12 @@ def build_default_config() -> dict:
         # A call is sized only when its target is more than this far from the close
         # in its own direction (a long's above, a short's below); 0 takes every call.
         "min_target_pct": 5.0,
+        # No stock under this price is traded, long or short: not sized into the
+        # book or the bench on its close, and not opened, taken as a replacement
+        # or added to at a live price under it. A position already held that
+        # falls under it is not sold for that; its stop still stands. The SPY
+        # hedge is an option and is not a stock. 0 sets no minimum.
+        "min_price": 5.0,
         # The book holds at most this many positions, long and short together:
         # of the calls that clear the floor, those with the largest expected move
         # are sized, whichever side they are on, and the morning placement opens

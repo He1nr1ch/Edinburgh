@@ -69,7 +69,7 @@ def build_book(run_ids: list[str], date: str, config: dict, equity: float,
     prices = last_closes([c.ticker for c in calls], date)
     book = size_book(calls, prices, equity, config["gross_pct"] if gross_pct is None else gross_pct,
                      config["position_cap_pct"] if cap_pct is None else cap_pct, floor, most,
-                     config["default_stop_pct"])
+                     config["default_stop_pct"], float(config.get("min_price") or 0))
     chosen = {o.ticker for o in book.orders}
     by_ticker = {c.ticker: c for c in calls}
     net = sum(o.value * (1 if o.shares > 0 else -1) for o in book.orders)
@@ -79,7 +79,7 @@ def build_book(run_ids: list[str], date: str, config: dict, equity: float,
     # best-scored bench_size of them, so the wings are ranked the same way the
     # morning placement and the Watcher rank them.
     bench = []
-    for c in bench_for(calls, prices, chosen, floor, len(calls)):
+    for c in bench_for(calls, prices, chosen, floor, len(calls), float(config.get("min_price") or 0)):
         price = prices[c.ticker]
         stop, stop_from = stop_for(c, price, config["default_stop_pct"])
         s = scored(c, price, date, config["default_stop_pct"], net)

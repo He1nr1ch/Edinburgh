@@ -398,7 +398,8 @@ def place_book(config: dict, dry_run: bool = False) -> list[str]:
             turned, stop, target, decided = newest_levels(o, decisions, default_stop)
             stale = turned or stale_levels(o["side"], live, stop, target, float(config.get("min_target_pct") or 0),
                                            float(config.get("entry_min_stop_pct") or 0), _number(o.get("price")),
-                                           float(config.get("entry_max_run_pct") or 0))
+                                           float(config.get("entry_max_run_pct") or 0),
+                                           float(config.get("min_price") or 0))
             if stale:
                 _log(config, now, f"  not placed: {o['ticker']}: {stale}")
                 continue
