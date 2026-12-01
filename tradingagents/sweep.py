@@ -73,6 +73,7 @@ class Sweep:
         self.date = ""              # the close the cycle analyses
         self.cycle = 0
         self.queue: list[str] = []
+        self.held_names: set[str] = set()   # the positions held at the last tick: their runs are never cut short
         self.round_no = 0           # runs started this cycle
         self.last_cycle: dict = {}  # what the cycle before this one did (see _start_cycle)
         self.runs: list[Run] = []   # the pool: the processes at work now
@@ -155,6 +156,7 @@ class Sweep:
         a small part done, when that session closes. So the sweep waits, on a
         weeknight, over a weekend or through a session, for the next close.
         """
+        self.held_names = {h.upper() for h in holdings}
         self._stop_overdue()
         for run in [r for r in self.runs if r.proc.poll() is not None]:
             self._finish_run(run)
@@ -217,6 +219,11 @@ class Sweep:
         # worker uses go with it, so both write the same results.
         env = {**os.environ, "TRADINGAGENTS_RESULTS_DIR": str(self.config["results_dir"]),
                "TRADINGAGENTS_CACHE_DIR": str(self.config["data_cache_dir"])}
+        # A held name is analysed to the end whatever the Research Manager
+        # says: a Hold on it closes the position at the next open, and that
+        # is the Portfolio Manager's to decide (see stop_on_research_hold).
+        if self.held_names & {t.upper() for t in tickers}:
+            env["TRADINGAGENTS_STOP_ON_RESEARCH_HOLD"] = "false"
         proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                 preexec_fn=lambda: os.nice(NICE), env=env)
         self.runs.append(Run(run_id, tickers, self.date, time.monotonic(),

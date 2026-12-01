@@ -15,6 +15,8 @@ Fundamentals  ─┘
 1. **Analysts** gather evidence. Prices, indicators and news come from Alpaca;
    financial statements come from SEC EDGAR as filed; macro series from FRED.
 2. **Bull and Bear researchers** argue the case; the **Research Manager** rules.
+   A Hold from it ends the analysis there as a Hold (`stop_on_research_hold`), except
+   for a name the desk holds, whose run the sweep always takes to the end.
 3. The **Trader** proposes a transaction (direction, entry, stop, sizing).
 4. **Risk Management** debates it from aggressive, neutral and conservative
    stances; the **Risk Manager** settles on a risk level (Aggressive, Neutral or

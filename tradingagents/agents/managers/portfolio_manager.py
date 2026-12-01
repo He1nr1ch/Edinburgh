@@ -179,3 +179,30 @@ def _closed(state, failure: str) -> dict:
         "final_risk_level": RATING_REVIEW,
         "contract_failure": failure,
     }
+
+
+def stand_aside(state) -> dict:
+    """The run's end when the Research Manager recommends Hold and ``stop_on_research_hold`` is on.
+
+    No model is asked. Of 612 such recommendations in November 2026 the
+    Portfolio Manager turned 30 into a call the book would take, and the
+    Trader, the risk debate and the two managers after it are four tenths of
+    a run's time. The decision is a Hold with no target, so the book passes
+    it by; the sweep leaves a held name's run whole (see sweep.py), since a
+    Hold there closes the position.
+    """
+    debate = dict(state["risk_debate_state"])
+    debate["latest_speaker"] = "Judge"
+    return {
+        "risk_debate_state": debate,
+        "final_trade_decision": (
+            "**Rating**: Hold\n\n"
+            "**Reason**: The Research Manager weighed the debate and recommended Hold, and the analysis ended "
+            "there: the Trader, the risk desk and the Portfolio Manager were not asked. Its plan follows.\n\n"
+            f"{state.get('investment_plan') or ''}"
+        ).rstrip(),
+        "final_rating": "Hold",
+        "final_position_size_pct": None,
+        "final_risk_level": "",
+    }
+

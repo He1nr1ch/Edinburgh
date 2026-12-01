@@ -87,6 +87,7 @@ class TradingAgentsGraph:
         self.conditional_logic = ConditionalLogic(
             max_debate_rounds=self.config["max_debate_rounds"],
             max_risk_discuss_rounds=self.config["max_risk_discuss_rounds"],
+            stop_on_research_hold=bool(self.config.get("stop_on_research_hold")),
         )
         # An analyst takes two graph steps per tool round, plus its first turn
         # and its wrap-up; a limit past the recursion limit would end the run
@@ -507,7 +508,7 @@ class TradingAgentsGraph:
                     "current_response"
                 ],
             },
-            "trader_investment_plan": final_state["trader_investment_plan"],
+            "trader_investment_plan": final_state.get("trader_investment_plan") or "",   # none when the run ended before the Trader
             "risk_debate_state": {
                 "aggressive_history": final_state["risk_debate_state"]["aggressive_history"],
                 "conservative_history": final_state["risk_debate_state"]["conservative_history"],

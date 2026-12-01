@@ -18,6 +18,7 @@ _ENV_OVERRIDES = {
     "TRADINGAGENTS_LLM_BACKEND_URL":      "backend_url",
     "TRADINGAGENTS_MAX_DEBATE_ROUNDS":    "max_debate_rounds",
     "TRADINGAGENTS_MAX_RISK_ROUNDS":      "max_risk_discuss_rounds",
+    "TRADINGAGENTS_STOP_ON_RESEARCH_HOLD": "stop_on_research_hold",
     "TRADINGAGENTS_MAX_TOOL_ROUNDS":      "max_tool_rounds",
     "TRADINGAGENTS_MAX_TOOL_OUTPUT_CHARS": "max_tool_output_chars",
     "TRADINGAGENTS_MAX_TOOL_HISTORY_CHARS": "max_tool_history_chars",
@@ -319,6 +320,13 @@ def build_default_config() -> dict:
         # Debate and discussion settings
         "max_debate_rounds": 1,
         "max_risk_discuss_rounds": 1,
+        # A Research Manager's Hold ends the analysis: the Trader, the risk
+        # debate, the Risk Manager and the Portfolio Manager are not asked and
+        # the decision is a Hold. In November 2026 the Portfolio Manager made a
+        # tradable call of 30 such Holds in 612, at four tenths of a run's time
+        # each. The sweep turns this off for a run with a held name in it,
+        # where a Hold closes the position. False asks everyone, as before.
+        "stop_on_research_hold": True,
         "max_recur_limit": 100,
         # Rounds of tool calls an analyst may make before it is asked for its report.
         "max_tool_rounds": 20,

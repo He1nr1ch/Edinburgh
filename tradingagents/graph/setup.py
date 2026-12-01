@@ -21,6 +21,7 @@ from tradingagents.agents import (
     create_trader,
 )
 from tradingagents.agents.analysts.turn import WRAP_UP
+from tradingagents.agents.managers.portfolio_manager import stand_aside
 from tradingagents.agents.state import AgentState
 from tradingagents.llm_clients.factory import for_agent
 
@@ -213,6 +214,7 @@ class GraphSetup:
         workflow.add_node("Conservative Analyst", conservative_analyst)
         workflow.add_node("Risk Manager", risk_manager_node)
         workflow.add_node("Portfolio Manager", portfolio_manager_node)
+        workflow.add_node("Stand Aside", stand_aside)
 
         # The analysts work at the same time; the research debate starts once
         # every one of them has filed its report. The memory log settles past
@@ -232,8 +234,11 @@ class GraphSetup:
                 self.conditional_logic.should_continue_debate,
                 DEBATE_PATH_MAP,
             )
+        # A Research Manager's Hold ends the run there (stop_on_research_hold):
+        # nobody after it is asked, and the decision is a Hold in its name.
         workflow.add_conditional_edges("Research Manager", self.conditional_logic.after_research_manager,
-                                       ["Trader", "Portfolio Manager"])
+                                       ["Trader", "Stand Aside", "Portfolio Manager"])
+        workflow.add_edge("Stand Aside", END)
         workflow.add_conditional_edges("Trader", self.conditional_logic.after_trader,
                                        ["Aggressive Analyst", "Portfolio Manager"])
         # All three risk edges share the complete RISK_ANALYSIS_PATH_MAP (#1088).

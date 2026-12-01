@@ -1,21 +1,33 @@
 from tradingagents.agents.state import AgentState
+from tradingagents.feedback.extract import research_recommendation
 
 
 class ConditionalLogic:
     """Handles conditional logic for determining graph flow."""
 
-    def __init__(self, max_debate_rounds=1, max_risk_discuss_rounds=1):
+    def __init__(self, max_debate_rounds=1, max_risk_discuss_rounds=1, stop_on_research_hold=False):
         """Initialize with configuration parameters."""
         self.max_debate_rounds = max_debate_rounds
         self.max_risk_discuss_rounds = max_risk_discuss_rounds
+        self.stop_on_research_hold = stop_on_research_hold
 
     @staticmethod
     def closed(state: AgentState) -> bool:
         """Whether an agent's answer failed its contract: the run then goes straight to its end."""
         return bool(state.get("contract_failure"))
 
+    def stands_aside(self, state: AgentState) -> bool:
+        """Whether the Research Manager recommended Hold and the run is to end on it (``stop_on_research_hold``)."""
+        if not self.stop_on_research_hold:
+            return False
+        verdict = (state.get("verdicts") or {}).get("research_manager") or {}
+        call = verdict.get("call") if verdict.get("ok") else research_recommendation(state.get("investment_plan") or "")
+        return call == "Hold"
+
     def after_research_manager(self, state: AgentState) -> str:
-        return "Portfolio Manager" if self.closed(state) else "Trader"
+        if self.closed(state):
+            return "Portfolio Manager"
+        return "Stand Aside" if self.stands_aside(state) else "Trader"
 
     def after_trader(self, state: AgentState) -> str:
         return "Portfolio Manager" if self.closed(state) else "Aggressive Analyst"

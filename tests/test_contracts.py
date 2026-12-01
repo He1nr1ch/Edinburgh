@@ -195,3 +195,51 @@ def test_the_store_takes_the_typed_call_over_what_the_prose_says():
     assert (calls["rm_max_position_pct"], calls["rm_stop_loss"]) == (3.0, 209.0)
     failed = typed_calls({"verdicts": {"trader": {"ok": False, "call": None, "fields": {}}}, "trader_investment_plan": ""})
     assert failed["trader_action"] is None
+
+
+# --- the Research Manager's Hold ends the run --------------------------------------------
+
+def _hold(monkeypatch):
+    from tests import test_graph_end_to_end as e2e
+
+    monkeypatch.setitem(e2e.STRUCTURED, schemas.ResearchPlan,
+                        schemas.ResearchPlan(recommendation="Hold", rationale="Evenly matched.", strategic_actions="Stand aside."))
+
+
+@pytest.mark.unit
+def test_a_research_managers_hold_ends_the_run_as_a_hold(tmp_path, monkeypatch, offline):  # noqa: F811
+    _hold(monkeypatch)
+    graph = _graph(tmp_path, monkeypatch, ScriptedModel(structured=True),
+                   feedback_db_url=f"sqlite:///{tmp_path / 'feedback.db'}", stop_on_research_hold=True)
+    state, signal = graph.propagate("NVDA", TRADE_DATE)
+
+    assert signal == state["final_rating"] == "Hold" and state["contract_failure"] == ""
+    assert state["final_position_size_pct"] is None
+    assert state["final_trade_decision"].startswith("**Rating**: Hold") and "Evenly matched." in state["final_trade_decision"]
+    # Nobody after the Research Manager was asked.
+    assert not {"trader", "aggressive_analyst", "conservative_analyst", "neutral_analyst", "risk_manager",
+                "portfolio_manager"} & set(state["verdicts"])
+    assert state["verdicts"]["research_manager"]["call"] == "Hold" and state["risk_debate_state"]["count"] == 0
+    decision = graph.feedback.pending()[0]
+    assert (decision["rating"], decision["research_recommendation"], decision["price_target"]) == ("Hold", "Hold", None)
+    assert [e["rating"] for e in graph.memory_log.load_entries()] == ["Hold"]
+
+
+@pytest.mark.unit
+def test_with_the_stop_off_a_research_managers_hold_goes_on_to_the_portfolio_manager(tmp_path, monkeypatch, offline):  # noqa: F811
+    _hold(monkeypatch)
+    graph = _graph(tmp_path, monkeypatch, ScriptedModel(structured=True), stop_on_research_hold=False)
+    state, signal = graph.propagate("NVDA", TRADE_DATE)
+    assert signal == "Overweight" and "portfolio_manager" in state["verdicts"]
+
+
+@pytest.mark.unit
+def test_the_stop_reads_the_recommendation_from_prose_when_there_is_no_typed_one():
+    from tradingagents.graph.conditional_logic import ConditionalLogic
+
+    logic = ConditionalLogic(stop_on_research_hold=True)
+    prose = {"verdicts": {"research_manager": {"ok": False}}, "investment_plan": "**Recommendation**: Hold\n\nBalanced."}
+    assert logic.after_research_manager(prose) == "Stand Aside"
+    assert logic.after_research_manager({**prose, "investment_plan": "**Recommendation**: Sell"}) == "Trader"
+    assert logic.after_research_manager({**prose, "contract_failure": "Research Manager: no answer"}) == "Portfolio Manager"
+    assert ConditionalLogic().after_research_manager(prose) == "Trader"

@@ -354,3 +354,13 @@ def test_a_cycle_queues_the_likeliest_book_names_before_the_rest(cfg, monkeypatc
 
     assert FakeProc.live[0].tickers() == ["T05", "T03"]          # the holding, then the highest promise
     assert s.queue[:3] == ["T07", "T00", "T01"]                  # then by promise, then the watchlist's order
+
+
+@pytest.mark.unit
+def test_a_run_with_a_held_name_is_never_cut_short_at_the_research_manager(cfg):
+    s = sw.Sweep(cfg)
+    s.tick("2026-11-09", market_open=False, holdings=["t05"], last_analysed={})
+
+    held, other = FakeProc.live[0], FakeProc.live[1]
+    assert "T05" in held.tickers() and held.kw["env"]["TRADINGAGENTS_STOP_ON_RESEARCH_HOLD"] == "false"
+    assert other.kw["env"].get("TRADINGAGENTS_STOP_ON_RESEARCH_HOLD") != "false"
