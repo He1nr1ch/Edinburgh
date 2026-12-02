@@ -17,6 +17,11 @@
 # and copied to the NAS; 3 dumped locally but the NAS share is not mounted;
 # 1 at least one dump or copy failed.
 #
+# Any exit but 0 is emailed, with the run's log lines, through the worker's own
+# mailer (tradingagents/worker/notify.py) in a throwaway container of the
+# deployed image: the same account and recipient as the desk's other alerts.
+# A night the script never runs at all (Colossus off, cron stopped) sends nothing.
+#
 # Restore a dump with:
 #   pg_restore --clean --if-exists --no-owner -d <database-url> <file>.dump
 set -uo pipefail
@@ -27,13 +32,37 @@ LOCAL_DIR="${EDINBURGH_BACKUP_DIR:-$HOME/edinburgh/backups}"
 NAS_DIR="${EDINBURGH_BACKUP_NAS_DIR:-/mnt/truenas/edinburgh}"
 KEEP_LOCAL_DAYS=14
 KEEP_NAS_DAYS=365
+IMAGE="${EDINBURGH_IMAGE:-mobyius/edinburgh-kilty-machaggis:latest}"
 
-log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
+lines=""
+log() {
+    local line
+    line="$(date '+%Y-%m-%d %H:%M:%S') $*"
+    echo "$line"
+    lines+="$line"$'\n'
+}
 
 status=0
 fail() { log "ERROR: $*"; [[ $status -eq 0 || $status -eq 3 ]] && status=1; }
 
-mkdir -p "$LOCAL_DIR" || exit 1
+# On the way out, whatever the way out: a failed night is emailed.
+alert() {
+    [[ $status -eq 0 ]] && return
+    if timeout 120 docker run --rm --network host --env-file "$ENV_FILE" \
+        -e BACKUP_ALERT_BODY="$lines" --entrypoint python "$IMAGE" -c '
+import os, sys
+from tradingagents.default_config import DEFAULT_CONFIG
+from tradingagents.worker.notify import send_email
+sent = send_email("Colossus: the nightly database backup failed", os.environ["BACKUP_ALERT_BODY"], DEFAULT_CONFIG)
+sys.exit(0 if sent else 1)'; then
+        log "failure emailed"
+    else
+        log "ERROR: the failure could not be emailed"
+    fi
+}
+trap alert EXIT
+
+mkdir -p "$LOCAL_DIR" || { status=1; log "ERROR: cannot create $LOCAL_DIR"; exit 1; }
 stamp=$(date +%Y-%m-%d-%H%M)
 
 # Only ever write to the real share: with the NAS unmounted the folder is an
