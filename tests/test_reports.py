@@ -120,6 +120,11 @@ def test_the_daily_report_gathers_the_day_and_the_review_teaches(tmp_path, monke
     earlier = daily.gather(cfg, "2026-11-09")["sweep"]
     assert (earlier["decided_on"], earlier["decided_today"]) == ("2026-11-06", 0)
     assert "decisions on record for 2026-11-06's close" in daily._facts_text(daily.gather(cfg, "2026-11-09"))
+    # A position with no stop standing at Alpaca is named as such, to the reviewer and in the report.
+    bare = {**facts, "positions": [{**p, "broker_stop": False} for p in facts["positions"]]}
+    assert "NO BROKER STOP" not in daily._facts_text(facts) and "no broker stop" not in daily.render(facts, None)
+    assert "NO BROKER STOP" in daily._facts_text(bare) and "**no broker stop**" in daily.render(bare, None)
+    assert "stop " in daily._facts_text(bare).split("Open positions at the close")[1]      # the stop's distance is on the line too
     (tmp_path / "memory" / "sweep.json").write_text(json.dumps({"cycle": 1, "date": "2026-11-09", "queue": ["A", "B"], "analysed_this_cycle": 40}))
     assert facts["build"].startswith("1.2026.11.09.22")
     # TROW short from 109.10 with the book's stop at 111.36 (2.07% of risk), bought back at 111.50: a little over 1R lost.

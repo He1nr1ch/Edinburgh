@@ -158,6 +158,7 @@ def test_a_refused_stop_is_reported_and_tried_again_next_time(desk, monkeypatch)
                         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("insufficient qty")))
     findings = protect(desk, market_open=True)
     assert findings[0].severity == "notable" and "insufficient qty" in findings[0].detail
+    assert "only the Watcher's stop guard" in findings[0].detail and "294.00" in findings[0].detail
     assert desk.state.stops == {} and not broker.sent
 
 
@@ -215,3 +216,27 @@ def test_a_replaced_stop_still_listed_beside_its_successor_is_left_to_alpaca(des
     broker.results["old"]["status"] = "new"            # a true second stop, though, is cancelled: the worker's own stands
     protect(desk, market_open=True)
     assert broker.cancelled == ["old"] and desk.state.stops["JPM"]["order_id"] == "new"
+
+
+@pytest.mark.unit
+def test_a_position_with_no_stop_at_alpaca_is_logged_with_the_brokers_error_and_marked_in_the_days_record(desk, monkeypatch, tmp_path):
+    """Lesson of 2026-12-02: the log named the failure but not Alpaca's reason, and nothing marked the position."""
+    import json
+
+    from tradingagents.worker import runner
+
+    Broker(monkeypatch, [LONG])
+    monkeypatch.setattr(runner.trading, "get_clock", lambda: type("C", (), {"is_open": True})())
+    monkeypatch.setattr(runner, "send_email", lambda *a, **k: True)
+    monkeypatch.setattr(runner.trmnl, "push", lambda *a, **k: None)
+    monkeypatch.setattr(protect_module.trading, "submit_stop_order",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("stop price must be less than current price")))
+    cfg = {**desk.config, "worker_state_path": str(tmp_path / "s.json"), "mirror_enabled": False, "results_dir": str(tmp_path)}
+    runner.run_pass(cfg, None, [])
+    runner.run_pass(cfg, None, [type("Quiet", (), {"name": "quiet", "run": lambda self, context: []})()])
+
+    log = next((tmp_path / "worker").glob("*.log")).read_text()
+    assert "no stop could be left at Alpaca" in log and "stop price must be less than current price" in log
+    assert "only the Watcher's stop guard" in log
+    (row,) = json.loads(next((tmp_path / "positions").glob("*.json")).read_text())["positions"]
+    assert row["broker_stop"] is False

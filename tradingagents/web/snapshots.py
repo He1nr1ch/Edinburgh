@@ -20,12 +20,24 @@ def folder(results_dir: Path) -> Path:
     return Path(results_dir) / "positions"
 
 
-def write_snapshot(results_dir: Path, account, default_stop_pct: float, now: datetime | None = None) -> Path:
-    """Write today's snapshot (overwriting an earlier one today); returns its path."""
+def write_snapshot(results_dir: Path, account, default_stop_pct: float, now: datetime | None = None,
+                   broker_stops: set[str] | None = None) -> Path:
+    """Write today's snapshot (overwriting an earlier one today); returns its path.
+
+    ``broker_stops`` is the symbols with a stop order standing at Alpaca, when
+    the worker keeps them there: each stock's row then says whether it has one
+    (``broker_stop``), since a position without is guarded by the Watcher's
+    passes alone. ``None`` leaves the rows unmarked.
+    """
     now = now or datetime.now().astimezone()
     day = now.strftime("%Y-%m-%d")
     decisions = data.decisions_as_of(results_dir, day)
     rows = data.positions_view(account.holdings, decisions, default_stop_pct)
+    if broker_stops is not None:
+        standing = {s.upper() for s in broker_stops}
+        for row in rows:
+            if row.get("asset_class") == "us_equity":
+                row["broker_stop"] = row["ticker"].upper() in standing
     record = {
         "date": day, "as_of": now.isoformat(timespec="seconds"), "paper": account.paper,
         "equity": account.equity, "cash": account.cash, "positions": rows,

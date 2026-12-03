@@ -137,7 +137,8 @@ def protect(context: WorkerContext, market_open: bool, dry_run: bool = False) ->
                         else trading.replace_stop_order(have.id, qty, stop))
         except Exception as exc:
             findings.append(Finding(NAME, symbol, "notable", f"{h.side} {symbol}: no stop could be left at Alpaca",
-                                    f"{what}: {exc}"))
+                                    f"{what}: {exc}. Until one stands, only the Watcher's stop guard "
+                                    f"closes it, on the pass that sees the price through {stop:,.2f}"))
             continue
         state.stops[symbol] = {**record, "order_id": order_id}
         findings.append(Finding(NAME, symbol, "info", f"{h.side} {symbol}: {what}", f"held at Alpaca, order {order_id}"))

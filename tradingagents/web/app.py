@@ -108,6 +108,20 @@ def _holdings():
     return trading.get_account()
 
 
+def _mark_broker_stops(rows: list[dict]) -> None:
+    """Carry over, from the worker's last look today, which positions have no stop standing at Alpaca."""
+    from datetime import datetime
+
+    try:
+        record = snapshots.read_day(_results_dir(), datetime.now().astimezone().strftime("%Y-%m-%d")) or {}
+    except (OSError, ValueError):
+        return
+    seen = {p["ticker"]: p["broker_stop"] for p in record.get("positions", []) if "broker_stop" in p}
+    for r in rows:
+        if r["ticker"] in seen:
+            r["broker_stop"] = seen[r["ticker"]]
+
+
 def _positions_table(rows: list[dict]) -> str:
     out = ['<div class="wrap"><table><tr><th>Ticker</th><th>Side</th><th>Qty</th><th>Value</th>'
            '<th>Entry</th><th>Price</th><th>P&amp;L</th><th>Rating</th><th>Risk</th>'
@@ -117,6 +131,8 @@ def _positions_table(rows: list[dict]) -> str:
         stop_cls = ' class="dflt"' if str(d.get("stop_from", "")).startswith("default") else ""
         stop = (f'<span{stop_cls} title="{html.escape(str(d.get("stop_from", "")))}">{_num(d.get("stop"))}</span>'
                 if d.get("stop") else "—")
+        if r.get("broker_stop") is False:
+            stop += ' <span class="none" title="No stop order stands at Alpaca: only the Watcher\'s passes guard it">no broker stop</span>'
         report = (f'<a href="/report/{html.escape(r["ticker"])}/{r["decision_date"]}">agents</a>'
                   if r.get("decision_date") else '<span class="none">none</span>')
         out.append(
@@ -410,6 +426,7 @@ def index():
     try:
         account = _holdings()
         rows = _with_earnings(data.positions_view(account.holdings, data.find_decisions(_results_dir()), _default_stop()))
+        _mark_broker_stops(rows)
         account_line = (f"{'Paper' if account.paper else 'LIVE'} account · equity {account.equity:,.0f} · "
                         f"cash {account.cash:,.0f} · {len(rows)} open position(s)")
     except Exception as exc:   # the page must open even when Alpaca does not answer

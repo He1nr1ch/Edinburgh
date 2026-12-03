@@ -216,7 +216,8 @@ def run_pass(config: dict, llm, duties: list[Duty], dry_run: bool = False) -> li
         # The day's record for the positions page: the last pass of the day
         # leaves the close-of-day picture.
         try:
-            snapshot = write_snapshot(Path(config["results_dir"]), trading.get_account(), config.get("default_stop_pct") or 0, now)
+            snapshot = write_snapshot(Path(config["results_dir"]), trading.get_account(), config.get("default_stop_pct") or 0, now,
+                                      broker_stops=set(state.stops) if market_open and config.get("worker_broker_stops", True) else None)
         except Exception as exc:
             snapshot = None
             logger.warning("The positions snapshot could not be written: %s", exc)
@@ -233,6 +234,9 @@ def run_pass(config: dict, llm, duties: list[Duty], dry_run: bool = False) -> li
     for f in findings:
         order = f" -> {f.action.kind} {f.action.side} {f.action.qty} [{f.outcome}]" if f.action else ""
         _log(config, now, f"  [{f.severity}] {f.symbol} {f.headline}{order}")
+        if f.duty == "protect" and f.severity != "info":
+            # Why Alpaca would not take the stop, and what guards the position meanwhile.
+            _log(config, now, f"      {f.detail}")
         logger.info("[%s] %s %s%s", f.severity, f.symbol, f.headline, order)
     alerts = [f for f in findings if f.severity != "info" or f.action]
     if alerts:

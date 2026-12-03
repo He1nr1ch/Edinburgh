@@ -310,10 +310,11 @@ def _facts_text(f: dict) -> str:
         lines.append("Open positions at the close (P/L %, distance to stop, distance to target, rating):")
         for p in sorted(f["positions"], key=lambda p: p.get("pnl_pct") or 0):
             d = p.get("decision") or {}
-            lines.append(f"- {p['side']} {p['ticker']}: {p['pnl_pct']:+.1f}%" if p.get("pnl_pct") is not None else f"- {p['side']} {p['ticker']}:"
+            lines.append((f"- {p['side']} {p['ticker']}: {p['pnl_pct']:+.1f}%" if p.get("pnl_pct") is not None else f"- {p['side']} {p['ticker']}:")
                          + (f", stop {p['to_stop_pct']:+.1f}% away" if p.get("to_stop_pct") is not None else "")
                          + (f", target {p['to_target_pct']:+.1f}% away" if p.get("to_target_pct") is not None else "")
-                         + (f", {d.get('rating')} ({d.get('stop_from')})" if d else ", no decision"))
+                         + (f", {d.get('rating')} ({d.get('stop_from')})" if d else ", no decision")
+                         + (", NO BROKER STOP (guarded by the Watcher's passes only)" if p.get("broker_stop") is False else ""))
     if f["findings"]:
         lines.append("Watcher findings (urgent and notable):")
         lines += [f"- {x[:220]}" for x in f["findings"][:25]]
@@ -463,12 +464,13 @@ def render(facts: dict, rev: DailyReview | None) -> str:
     if f["book"] and f["positions"]:
         out += [_held_line(f) + ".", ""]
     if f["positions"]:
-        out += ["| Ticker | Side | P/L % | To stop | To target | Rating | Stop from |", "|---|---|---:|---:|---:|---|---|"]
+        out += ["| Ticker | Side | P/L % | To stop | To target | Rating | Stop from | At Alpaca |", "|---|---|---:|---:|---:|---|---|---|"]
         for p in sorted(f["positions"], key=lambda p: p.get("pnl_pct") or 0):
             d = p.get("decision") or {}
             pct = lambda v: f"{v:+.1f}%" if v is not None else "—"  # noqa: E731
             out.append(f"| {p['ticker']} | {p['side']} | {pct(p.get('pnl_pct'))} | {pct(p.get('to_stop_pct'))} | "
-                       f"{pct(p.get('to_target_pct'))} | {d.get('rating') or '—'} | {d.get('stop_from') or '—'} |")
+                       f"{pct(p.get('to_target_pct'))} | {d.get('rating') or '—'} | {d.get('stop_from') or '—'} | "
+                       f"{ {True: 'stop held', False: '**no broker stop**'}.get(p.get('broker_stop'), '—')} |")
     else:
         out.append("None.")
     out.append("")
