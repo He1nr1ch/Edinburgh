@@ -350,6 +350,15 @@ def test_a_sweep_waiting_out_the_weekend_is_reported_as_idle_by_design():
 
 @pytest.mark.unit
 def test_an_exit_is_logged_under_the_rule_that_caused_it():
+    # The model's words after the colon do not name the cause (MRVL, 2026-12-02, was counted as a stop).
+    assert daily._cause("high, adverse, not accounted for: a gap through the stop on an acquisition announcement "
+                        "is the worst outcome; the take-out is through the target too") == "news"
+    assert daily._cause("replaces FLEX: Take the first. It sits well short of where price went through the stop") == "replacement"
+    assert daily._cause("price 80.44 is through the stop 79.74 (default 2%); -2.9% on the position") == "stop"
+    assert daily._cause("the stop 227.78 held at Alpaca filled at 228.44") == "stop"
+    assert daily._cause("price 150.03 is through the target 151.00; +4.6% on the position") == "target"
+    assert daily._cause("review on 2026-12-01: rated Hold, no longer short") == "review"
+    assert daily._cause("the day's book (fresh_20261201_2026-12-01.csv): its SPY call hedge") == "book"
     assert daily._cause("the market has swung down (SPY -2.3% on the day); the long is closed at 101.20, cutting -1.4% on the position") == "market swing"
     assert daily._cause("the stop 111.36 held at Alpaca filled at 111.40") == "stop"
     assert daily._cause("price 111.41 is through the stop 111.36 (Risk Manager); -2.1% on the position") == "stop"

@@ -56,7 +56,13 @@ class DailyReview(Envelope):
 # --- the facts ---------------------------------------------------------------
 
 def _cause(reason: str) -> str:
-    r = reason.lower()
+    """The rule behind an order, read from how the worker words its reason.
+
+    Only the words before the first colon are read: after it a news exit or a
+    replacement carries the model's own account, and one that speaks of "a gap
+    through the stop" is not a stop.
+    """
+    r = reason.lower().split(":", 1)[0]
     if "through the stop" in r or r.startswith("the stop "):     # the Watcher's stop, or the one left at Alpaca filling
         return "stop"
     if r.startswith("the market has swung"):                     # worker/market.py: the desk's own rule, named as such
