@@ -96,6 +96,15 @@ class InferenceError(RuntimeError):
     """
 
 
+class AnswerCutOff(ValueError):
+    """A typed answer stopped before it was finished: at its own length limit, or at the end of the window.
+
+    A ``ValueError``, since an answer was given and does not fit: it is asked
+    for again with this said, where the half-written JSON alone would be
+    reported as "invalid json" and say nothing of why.
+    """
+
+
 class InferenceTimeout(InferenceError):
     """The call passed its idle or its total time limit and was dropped."""
 
@@ -161,8 +170,13 @@ class NormalizedChatOllama(ChatOllama):
 
     def with_call(self, model: str | None = None, num_ctx: int | None = None, timeout: float | None = None,
                   temperature: float | None = None, url: str | None = None, idle_timeout: float | None = None,
-                  thinking: bool | None = None):
-        """A copy for calls with their own model, context window, total time limit, temperature or thinking, on the same connection.
+                  thinking: bool | None = None, max_tokens: int | None = None):
+        """A copy for calls with their own model, context window, total time limit, temperature, thinking or answer length, on the same connection.
+
+        ``max_tokens`` is the most the answer may run to (Ollama's
+        ``num_predict``; a thinking model's reasoning counts towards it). It is
+        there for the debaters: at temperature 0 one of them now and then
+        repeats a passage until the window is full (see ``debate_max_tokens``).
 
         The temperature is the one setting where zero is a value: a model that
         loops in its thinking at 0 (qwen3.5:122b does) is given one above it
@@ -175,7 +189,8 @@ class NormalizedChatOllama(ChatOllama):
         PAIR and the lane, as a tier's own endpoint is), or a longer silence
         allowed before the first chunk, for a machine whose calls wait in line.
         """
-        update = {k: v for k, v in (("model", model), ("num_ctx", num_ctx), ("call_timeout", timeout)) if v}
+        update = {k: v for k, v in (("model", model), ("num_ctx", num_ctx), ("call_timeout", timeout),
+                                    ("num_predict", max_tokens)) if v}
         if temperature is not None:
             update["temperature"] = float(temperature)
         if thinking is not None:
@@ -270,10 +285,21 @@ class NormalizedChatOllama(ChatOllama):
                 errors.record("timeout" if isinstance(exc, InferenceTimeout) else "unavailable", exc, agent, self.model)
             raise
         usage.record_response(response, self.model, config, started=started, ended=time.time(), node=self._lane_node or self.direct_node)
-        used = (getattr(response, "usage_metadata", None) or {}).get("input_tokens")
+        tokens = getattr(response, "usage_metadata", None) or {}
+        used = tokens.get("input_tokens")
         if used and self.num_ctx and used > 0.8 * self.num_ctx:
             logger.warning("Prompt used %d of the %d-token context window on %s", used, self.num_ctx, self.model)
+        if kwargs.get("format") and (getattr(response, "response_metadata", None) or {}).get("done_reason") == "length":
+            raise AnswerCutOff(self._cut_off(used, tokens.get("output_tokens")))
         return normalize_content(response)
+
+    def _cut_off(self, used: int | None, written: int | None) -> str:
+        """Why a typed answer stopped short: its own limit, or no room left in the window."""
+        if self.num_predict and written and written >= self.num_predict:
+            return (f"the answer ran to its limit of {self.num_predict} tokens without finishing; "
+                    "say it once, far more briefly, and do not repeat any passage")
+        return (f"the answer was cut off after {written or 0} tokens: the prompt of {used or 0} tokens left it no more "
+                f"room in the context window of {self.num_ctx} tokens")
 
 
 class OllamaClient(BaseLLMClient):

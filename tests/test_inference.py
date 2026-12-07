@@ -245,6 +245,46 @@ def test_an_agent_can_have_its_thinking_off_while_the_desk_keeps_its_own():
 
 
 @pytest.mark.unit
+def test_a_debaters_turn_is_held_to_a_length_and_nobody_elses_is():
+    # At temperature 0 a debater now and then repeats a passage for 25,000 tokens, which fills the Risk Manager's prompt.
+    llm = _llm()
+    config = {"debate_max_tokens": 2000, "agent_calls": {"Bull Researcher": {"thinking": False, "max_tokens": 900}}}
+    for agent in ("Bear Researcher", "Aggressive Analyst", "Neutral Analyst", "Conservative Analyst"):
+        own = for_agent(llm, config, agent, "quick")
+        assert own.num_predict == 2000 and own._chat_params([], None)["options"]["num_predict"] == 2000
+    assert for_agent(llm, config, "Bull Researcher", "quick").num_predict == 900       # an agent's own length wins
+    assert for_agent(llm, config, "Trader", "quick") is llm and for_agent(llm, config, "Risk Manager", "deep") is llm
+    assert llm.num_predict is None
+    assert for_agent(llm, {"debate_max_tokens": 0}, "Neutral Analyst", "quick") is llm  # 0: no limit
+    other = object()                    # another provider's client cannot vary its calls: the default asks nothing of it
+    assert for_agent(other, config, "Neutral Analyst", "quick") is other
+
+
+@pytest.mark.unit
+def test_a_typed_answer_that_was_cut_off_says_so_and_is_an_answer_that_did_not_fit(monkeypatch):
+    from langchain_core.messages import AIMessage
+
+    from tradingagents.llm_clients.ollama_client import AnswerCutOff
+
+    def answer(tokens_in, tokens_out, reason):
+        return lambda self, *a, **k: AIMessage('{"argument": "The 10Y at 5.00% compresses', usage_metadata={
+            "input_tokens": tokens_in, "output_tokens": tokens_out, "total_tokens": tokens_in + tokens_out},
+            response_metadata={"done_reason": reason})
+
+    schema = {"type": "object"}
+    monkeypatch.setattr(ChatOllama, "invoke", answer(7000, 2000, "length"))
+    with pytest.raises(AnswerCutOff, match="its limit of 2000 tokens") as cut:        # the debater that repeats itself
+        _llm().with_call(max_tokens=2000).invoke("argue", format=schema)
+    assert isinstance(cut.value, ValueError)            # asked for again, not a failed run (see structured.settle)
+    monkeypatch.setattr(ChatOllama, "invoke", answer(31760, 1005, "length"))
+    with pytest.raises(AnswerCutOff, match="prompt of 31760 tokens left it no more room in the context window of 32768"):
+        _llm().invoke("judge", format=schema)           # what the Risk Manager's "Invalid json output" was
+    assert _llm().invoke("report").content.startswith('{"argument"')                 # prose is kept as far as it got
+    monkeypatch.setattr(ChatOllama, "invoke", answer(7000, 350, "stop"))
+    assert _llm().with_call(max_tokens=2000).invoke("argue", format=schema).content
+
+
+@pytest.mark.unit
 def test_an_agent_can_have_a_machine_of_its_own_with_a_longer_wait_allowed():
     # The Portfolio Manager alone on the large model on the PGX; the other managers stay with the tier.
     llm = _llm(idle_timeout=600, call_timeout=900, temperature=0.0)

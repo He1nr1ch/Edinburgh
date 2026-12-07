@@ -105,6 +105,15 @@ a test fails if any other module builds a client or posts to the server itself.
   (`idle_timeout`): the Portfolio Manager alone on the PGX's large model, say,
   since three managers there held the sweep to a third of its pace. On such a
   machine the whole-call limit runs from the first chunk, not from the wait in line.
+- **A debater's turn has a length.** At temperature 0 a debater now and then
+  repeats a passage until it has written 25,000 tokens; the turn then filled the
+  Risk Manager's prompt, whose answer was cut off halfway through its JSON and
+  the run closed. A debater's turn is held to `debate_max_tokens` (2,000; a
+  sound one is about 350), and one that reaches it is asked for once more with
+  the reason. Any typed answer that is cut off, by its own limit or by a full
+  context window, is reported as that instead of as "Invalid json output".
+  `{"Neutral Analyst": {"max_tokens": 900}}` in `agent_calls` gives one agent
+  a length of its own.
 - **The Shadow Portfolio Manager.** With `TRADINGAGENTS_SHADOW_PORTFOLIO_MANAGER=true`
   every symbol's Portfolio Manager prompt is also put, word for word and at the
   same moment, to the deep tier's own model (`shadow.py`). Both decisions are

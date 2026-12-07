@@ -155,25 +155,37 @@ def create_tier_client(config: dict, tier: str, **extra) -> BaseLLMClient:
                              **kwargs, **extra)
 
 
-CALL_SETTINGS = ("model", "num_ctx", "timeout", "temperature", "url", "idle_timeout", "thinking")
+CALL_SETTINGS = ("model", "num_ctx", "timeout", "temperature", "url", "idle_timeout", "thinking", "max_tokens")
+
+# The agents whose answer is one turn of a debate: a few hundred tokens, and
+# passed on whole to the manager that judges it (see ``debate_max_tokens``).
+DEBATERS = ("Bull Researcher", "Bear Researcher", "Aggressive Analyst", "Neutral Analyst", "Conservative Analyst")
 
 
 def for_agent(llm: Any, config: dict, agent: str, tier: str) -> Any:
-    """The client an agent calls with: the tier's, with the agent's own model, window, limits, temperature, thinking or machine if it has any.
+    """The client an agent calls with: the tier's, with the agent's own model, window, limits, temperature, thinking, answer length or machine if it has any.
 
     ``agent_calls`` in the config names them, by tier and by agent, the agent
     winning. A client that cannot vary its calls (another provider's) is
     returned as it is, and the setting is refused rather than silently dropped.
+    A debater's answer is also held to ``debate_max_tokens`` unless
+    ``agent_calls`` gives it a length of its own; that default asks nothing of
+    a provider that cannot vary its calls.
     """
     calls = config.get("agent_calls") or {}
     settings = {**(calls.get(tier) or {}), **(calls.get(agent) or {})}
     unknown = set(settings) - set(CALL_SETTINGS)
     if unknown:
         raise ValueError(f"agent_calls[{agent!r}] has unknown setting(s) {sorted(unknown)}; use {', '.join(CALL_SETTINGS)}")
+    if not hasattr(llm, "with_call"):
+        if settings:
+            raise ValueError(f"agent_calls is set for {agent!r}, but the {tier} tier's provider cannot vary its calls; it is an Ollama setting")
+        return llm
+    if agent in DEBATERS and "max_tokens" not in settings and config.get("debate_max_tokens"):
+        settings["max_tokens"] = int(config["debate_max_tokens"])
     if not settings:
         return llm
-    if not hasattr(llm, "with_call"):
-        raise ValueError(f"agent_calls is set for {agent!r}, but the {tier} tier's provider cannot vary its calls; it is an Ollama setting")
     return llm.with_call(model=settings.get("model"), num_ctx=settings.get("num_ctx"), timeout=settings.get("timeout"),
                          temperature=settings.get("temperature"), url=settings.get("url"),
-                         idle_timeout=settings.get("idle_timeout"), thinking=settings.get("thinking"))
+                         idle_timeout=settings.get("idle_timeout"), thinking=settings.get("thinking"),
+                         max_tokens=settings.get("max_tokens"))

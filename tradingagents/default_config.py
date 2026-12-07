@@ -30,6 +30,7 @@ _ENV_OVERRIDES = {
     "TRADINGAGENTS_TEMPERATURE":          "temperature",
     "TRADINGAGENTS_LLM_MAX_RETRIES":      "llm_max_retries",
     "TRADINGAGENTS_MAX_TOKENS":           "max_tokens",
+    "TRADINGAGENTS_DEBATE_MAX_TOKENS":    "debate_max_tokens",
     # Provider-specific reasoning/thinking knobs (None = each provider's own
     # default). Settable here for non-interactive runs; the CLI also offers an
     # interactive choice, which is skipped when the matching var is set.
@@ -265,6 +266,18 @@ def build_default_config() -> dict:
         # {"Bull Researcher": {"thinking": false}, "Bear Researcher": {"thinking": false}}.
         # From the environment, TRADINGAGENTS_AGENT_CALLS takes the same as JSON.
         "agent_calls": {},
+        # The most a debater's turn may run to, in tokens (the Bull and Bear
+        # Researchers and the three risk analysts; Ollama only). A turn is about
+        # 350 tokens and the longest sound one in a week was 1,107. At
+        # temperature 0 one of them, the Neutral Analyst most often, now and
+        # then repeats a passage until it has written 25,000: that turn then
+        # fills the Risk Manager's prompt, whose own answer is cut off halfway
+        # through its JSON and the run is closed (all 45 "Invalid json output"
+        # failures of 2026-12-01 to 12-07 were this). Past the limit the turn is
+        # asked for once more, with the reason. An agent's own "max_tokens" in
+        # agent_calls wins; a debater with its thinking on needs one, since the
+        # reasoning counts. 0 or None: no limit.
+        "debate_max_tokens": 2000,
         # The Shadow Portfolio Manager (see shadow.py): every symbol's Portfolio
         # Manager prompt is also put to the deep tier's own model, at the same
         # moment, and both decisions are written side by side in
