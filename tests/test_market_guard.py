@@ -76,6 +76,7 @@ def test_the_tape_is_read_from_spys_closed_sessions_and_its_live_price(monkeypat
     index = pd.bdate_range("2026-11-10", periods=len(CLOSES))
     monkeypatch.setattr(alpaca, "get_closes", lambda s, a, b: asked.append((s, a, b)) or pd.Series(CLOSES, index=index))
     monkeypatch.setattr(alpaca, "latest_price", lambda s: 709.72)
+    monkeypatch.setattr(market_guard, "minute_closes", lambda today: [])       # no minute bars: the closes decide alone
     now = datetime(2026, 11, 20, 13, 53, tzinfo=UTC)            # 08:53 in New York
 
     tape = market_guard.read_tape({**DEFAULT_CONFIG, "market_guard": True}, now)
@@ -90,6 +91,55 @@ def test_the_tape_is_read_from_spys_closed_sessions_and_its_live_price(monkeypat
     assert market_guard.read_tape({**DEFAULT_CONFIG, "market_guard": True}, now) is None
     monkeypatch.setattr(alpaca, "latest_price", lambda s: None)
     assert market_guard.read_tape({**DEFAULT_CONFIG, "market_guard": True}, now) is None
+
+
+@pytest.mark.unit
+def test_a_market_trending_within_the_session_decides_what_may_be_opened(monkeypatch):
+    """2026-12-08: SPY had turned up from the day before's low, inside every limit on its closes, and a short was still opened."""
+    import tradingagents.dataflows.vendors.alpaca as alpaca
+    from tradingagents.market_guard import trend
+
+    falling = [730.0 - 0.04 * i for i in range(260)]                    # a session and more of steady decline, to 719.64
+    turned = falling + [719.64 + 0.05 * i for i in range(1, 331)]       # then 330 minutes of steady rise, to 736.14
+    assert trend(falling) == (-1, pytest.approx(723.62, abs=0.01))      # price and fast average under a falling slow average
+    way, slow = trend(turned)
+    assert way == 1 and slow < turned[-1]
+    # A turn is not a trend at once: forty minutes up is still under a falling average, and it passes through none on the way.
+    states = [trend(turned[:260 + n])[0] for n in range(40, 331, 10)]
+    assert states[0] == -1 and states[-1] == 1 and 0 in states and states == sorted(states)
+    assert trend(turned, price=slow - 1.0)[0] == 0                      # the live price back under the average: no trend
+    assert trend(falling[:150]) == (0, None)                            # too few bars to read
+    flat = [720.0] * 300
+    assert trend(flat)[0] == 0
+
+    index = pd.bdate_range("2026-11-10", periods=len(CLOSES))
+    monkeypatch.setattr(alpaca, "get_closes", lambda s, a, b: pd.Series(CLOSES, index=index))
+    monkeypatch.setattr(alpaca, "latest_price", lambda s: 716.0)        # +0.0% on the day, inside both limits on the closes
+    now = datetime(2026, 11, 20, 19, 0, tzinfo=UTC)
+    cfg = {**DEFAULT_CONFIG, "market_guard": True, "market_guard_period_pct": 0}
+
+    monkeypatch.setattr(market_guard, "minute_closes", lambda today: [x - 20.0 for x in turned])
+    up = market_guard.read_tape(cfg, now)
+    assert up.direction == 0 and up.intraday == 1 and up.barred == "short" and up.swing == 0 and not up.falling
+    assert up.why_not("long") is None and "trending up within the session" in up.why_not("short") and "no new short" in up.why_not("short")
+    assert "trending up within the session (above its slow average" in up.describe()
+
+    monkeypatch.setattr(market_guard, "minute_closes", lambda today: falling)
+    monkeypatch.setattr(alpaca, "latest_price", lambda s: 719.0)
+    down = market_guard.read_tape(cfg, now)
+    assert down.intraday == -1 and down.barred == "long" and down.why_not("short") is None
+
+    # The trend decides over the closes: a week past its limit downward, turned up within the day, opens longs and no short.
+    monkeypatch.setattr(market_guard, "minute_closes", lambda today: [x - 20.0 for x in turned])
+    monkeypatch.setattr(alpaca, "latest_price", lambda s: 716.0)
+    week_down = market_guard.read_tape({**DEFAULT_CONFIG, "market_guard": True}, now)
+    assert week_down.falling and week_down.intraday == 1 and week_down.barred == "short"     # the hedge still goes by the closes
+
+    # Off, or unreadable, the closes decide alone, as before.
+    assert market_guard.read_tape({**cfg, "market_intraday": False}, now).barred is None
+    monkeypatch.setattr(market_guard, "minute_closes", lambda today: (_ for _ in ()).throw(OSError("no route")))
+    unread = market_guard.read_tape(cfg, now)
+    assert unread is not None and unread.intraday == 0 and unread.barred is None
 
 
 def _book(tmp_path):

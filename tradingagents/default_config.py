@@ -81,6 +81,7 @@ _ENV_OVERRIDES = {
     "TRADINGAGENTS_MARKET_GUARD_DAY_PCT":    "market_guard_day_pct",
     "TRADINGAGENTS_MARKET_GUARD_DAYS":       "market_guard_days",
     "TRADINGAGENTS_MARKET_GUARD_PERIOD_PCT": "market_guard_period_pct",
+    "TRADINGAGENTS_MARKET_INTRADAY":         "market_intraday",
     "TRADINGAGENTS_MARKET_SWING_DAY_PCT":    "market_swing_day_pct",
     "TRADINGAGENTS_MARKET_SWING_PERIOD_PCT": "market_swing_period_pct",
     "TRADINGAGENTS_MARKET_SWING_CLOSES_LONGS": "market_swing_closes_longs",
@@ -506,6 +507,16 @@ def build_default_config() -> dict:
         "market_guard_day_pct": 1.5,
         "market_guard_days": 5,
         "market_guard_period_pct": 3.0,
+        # The session's own trend (the user's rule, 2026-12-08), read on SPY's
+        # one-minute bars: the price and the fast average above a slow average that
+        # is higher than it was market_intraday_slope minutes ago is an uptrend, and
+        # the mirror a downtrend. While it trends, the trend and not the closes
+        # decides what may be opened: no new short in an uptrend, no new long in a
+        # downtrend. It closes nothing. False turns it off.
+        "market_intraday": True,
+        "market_intraday_fast": 10,
+        "market_intraday_slow": 200,
+        "market_intraday_slope": 30,
         # The market swing (worker/market.py): SPY this far from its last close, or
         # this far from its close market_guard_days sessions back, is a market that
         # has swung. A swing up has the Watcher close every short, at a profit or a
