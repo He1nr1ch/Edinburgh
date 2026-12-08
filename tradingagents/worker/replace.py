@@ -25,6 +25,7 @@ from tradingagents.feedback.store import keep_desk_verdict
 from tradingagents.lessons import desk_lessons
 from tradingagents.market_guard import read_tape
 from tradingagents.ranking import age_days, balances_book, levels_pct, score_call
+from tradingagents.sizing import capped_stop
 from tradingagents.web import data
 from tradingagents.worker.duty import Action, Finding, WorkerContext
 from tradingagents.worker.policy import _number, newest_levels, stale_levels
@@ -64,9 +65,12 @@ def candidates(bench: list[dict], held: set[str], used: set[str], min_target_pct
         if turned or target is None:
             continue
         price = latest_price(t)
-        if stale_levels(row["side"], price, stop, target, min_target_pct, min_stop_pct, _number(row.get("price")), max_run_pct, min_price):
+        # Judged on the stop it will be held to, no further than the limit from the price it opens at; scored
+        # below on the desk's own, so that a wide stop held nearer does not rank the call better.
+        held_to, _ = capped_stop(1 if row["side"] == "long" else -1, price, stop)
+        if stale_levels(row["side"], price, held_to, target, min_target_pct, min_stop_pct, _number(row.get("price")), max_run_pct, min_price):
             continue
-        row = {**row, "stop": stop if stop is not None else "", "target": target, "decided": decided or ""}
+        row = {**row, "stop": held_to if held_to is not None else "", "target": target, "decided": decided or ""}
         side = 1 if row["side"] == "long" else -1
         move = side * (target / price - 1) * 100
         reward, risk = levels_pct(side, price, target, stop, default_stop_pct)

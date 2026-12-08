@@ -146,7 +146,7 @@ def test_her_page_shows_the_desks_target_as_her_stop_and_the_desks_stop_as_her_t
         date = "2026-11-10"
 
     monkeypatch.setattr(data, "load_decision", lambda ref: {})
-    monkeypatch.setattr(data, "decision_summary", lambda state, close, dflt: {"stop": 95.0, "target": 120.0})
+    monkeypatch.setattr(data, "decision_summary", lambda state, close, dflt, entry=None: {"stop": 95.0, "target": 120.0})
     main = _acct(_h("WM", 20, price=100.0), _h("NKE", -10, price=40.0), _h("NEW", 3))
     hers = _acct(_h("WM", -20, price=100.0, entry=98.0), _h("NKE", 10, price=40.0, entry=41.0))
     rows = {r["ticker"]: r for r in mirror.positions_view(hers, main, {"WM": Ref(), "NKE": Ref()}, 2.0,

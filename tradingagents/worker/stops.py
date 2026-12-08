@@ -9,9 +9,10 @@ arithmetic, and the exit goes out on the same pass, from the open on: the
 trading window (``worker_trade_from``) holds the orders the desk chooses to
 make, not its stops.
 
-The opening scan (:class:`StopScanDuty`) only reports: on the day's first pass
-it names every position whose stop stands further from the price than
-``stop_scan_pct``. The stop is the desk's and stays where the desk put it.
+No stop stands more than ``max_stop_pct`` from the entry (the user's rule, see
+``sizing.capped_stop``): a stop the desk put further off is held at the limit,
+here and in the order left at the broker. :class:`StopScanDuty` says so in the
+day's record, from the first pass, for each stop it pulled in.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import logging
 from pathlib import Path
 
 from tradingagents.dataflows.vendors.alpaca.trading import Holding
-from tradingagents.sizing import Call, stop_for
+from tradingagents.sizing import Call, capped_stop, max_stop_pct, stop_for
 from tradingagents.web import data
 from tradingagents.worker.duty import Action, Finding, WorkerContext
 
@@ -28,7 +29,13 @@ logger = logging.getLogger(__name__)
 
 
 def standing_stop(h: Holding, decisions: dict[str, data.DecisionRef], default_stop_pct: float) -> tuple[float, str]:
-    """The stop for a held position, and where it came from."""
+    """The stop for a held position, and where it came from: the desk's, held to the limit from the entry."""
+    stop, source = desk_stop(h, decisions, default_stop_pct)
+    return capped_stop(1 if h.qty > 0 else -1, h.avg_entry_price, stop, source)
+
+
+def desk_stop(h: Holding, decisions: dict[str, data.DecisionRef], default_stop_pct: float) -> tuple[float, str]:
+    """The stop the desk gave for a held position, before the limit, and where it came from."""
     ref = decisions.get(h.symbol.upper())
     rating = "Buy" if h.qty > 0 else "Sell"
     if ref is not None:
@@ -121,45 +128,55 @@ class StopDuty:
 
 
 class StopScanDuty:
-    """The opening scan: on the day's first pass, each position whose stop is far from the price is named.
+    """The opening scan: each stop the desk put past the limit is pulled in, and the record says so.
 
     A stop follows the ticker's newest decision, so a night's analysis can leave
-    a held position with a stop a long way off. The scan changes nothing and
-    sends no order; it puts the distance, and the money it stands for, in the
-    day's record before the first order of the desk's choosing.
+    a held position with a stop a long way off. :func:`standing_stop` holds
+    every such stop at ``max_stop_pct`` from the entry; the stop guard acts on
+    that level and the order at the broker is moved to it on the same pass. The
+    scan is where that is written down: on the day's first pass for every
+    position, and on a later pass for a stop the desk has moved since.
     """
     name = "stop scan"
-    from_the_open = True        # the day's first pass is before ``worker_trade_from``
+    from_the_open = True        # the day's first pass is before ``worker_trade_from``; a stop is not held for the clock
 
     def run(self, context: WorkerContext) -> list[Finding]:
         from zoneinfo import ZoneInfo
 
-        limit = float(context.config.get("stop_scan_pct") or 0)
+        limit = max_stop_pct()
         if limit <= 0:
             return []
         day = context.state.day(context.now.astimezone(ZoneInfo("America/New_York")).strftime("%Y-%m-%d"))
-        if day.get("stop_scan"):
-            return []
-        day["stop_scan"] = context.now.isoformat(timespec="seconds")
+        first = not day.get("stop_scan")
+        said = day.setdefault("stops_pulled_in", {})
+        day["stop_scan"] = day.get("stop_scan") or context.now.isoformat(timespec="seconds")
         decisions = data.find_decisions(Path(context.config["results_dir"]))
         default_pct = float(context.config.get("default_stop_pct") or 0)
-        wide = []
+        pulled = []
         for h in context.watched():
-            if not h.qty or (default_pct <= 0 and h.symbol.upper() not in decisions):
+            if not h.qty or not h.avg_entry_price or (default_pct <= 0 and h.symbol.upper() not in decisions):
                 continue
-            stop, source = standing_stop(h, decisions, default_pct)
+            given, source = desk_stop(h, decisions, default_pct)
+            stop, _ = standing_stop(h, decisions, default_pct)
+            if stop == given or said.get(h.symbol.upper()) == given:
+                continue
+            said[h.symbol.upper()] = given
+            away = abs(given / h.avg_entry_price - 1) * 100
+            pulled.append((away, h, given, source, stop))
+        pulled.sort(key=lambda w: -w[0])
+        findings = []
+        for away, h, given, source, stop in pulled:
             price = abs(h.market_value) / abs(h.qty)
-            if not stop or not price:
-                continue
-            away = (price / stop - 1) * 100 * (1 if h.qty > 0 else -1)
-            if away > limit:
-                wide.append((away, h, stop, source, price))
-        wide.sort(key=lambda w: -w[0])
-        findings = [Finding(
-            self.name, h.symbol, "notable",
-            f"{h.side} {h.symbol}: opening scan, stop {stop:,.2f} ({source}) is {away:.1f}% from the price {price:,.2f}, "
-            f"over the {limit:g}% the scan flags",
-            f"{abs(h.qty) * abs(price - stop):,.0f} is at risk between the price and the stop on {abs(int(h.qty))} shares. "
-            "The stop stands as the desk gave it; the scan changes nothing.",
-        ) for away, h, stop, source, price in wide]
-        return findings or [Finding(self.name, "-", "info", f"opening scan: no stop is more than {limit:g}% from the price", "")]
+            through = breached(h, stop)
+            findings.append(Finding(
+                self.name, h.symbol, "notable",
+                f"{h.side} {h.symbol}: opening scan, the desk's stop {given:,.2f} ({source}) is {away:.1f}% from the entry "
+                f"{h.avg_entry_price:,.2f}; the stop is now {stop:,.2f}, the {limit:g}% limit",
+                f"The most the position can lose to its stop falls from {abs(h.qty) * abs(given - h.avg_entry_price):,.0f} to "
+                f"{abs(h.qty) * abs(stop - h.avg_entry_price):,.0f} on {abs(int(h.qty))} shares. "
+                + (f"The price {price:,.2f} is already through {stop:,.2f}: the stop guard closes the position."
+                   if through else f"The stop order at the broker is moved to {stop:,.2f}."),
+            ))
+        if first and not findings:
+            return [Finding(self.name, "-", "info", f"opening scan: no stop is more than {limit:g}% from its entry", "")]
+        return findings

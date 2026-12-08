@@ -132,9 +132,14 @@ def measured(book: Book, equity: float, date: str, config: dict):
 
 
 def scored(call: Call, price: float, as_of: str, default_stop_pct: float, net_value: float = 0.0):
-    """The call's score at ``price``: reward and risk from its own levels (the sizing rules' stop)."""
+    """The call's score at ``price``: reward and risk from its own levels (the sizing rules' stop).
+
+    The risk is to the desk's own stop, not to the limit a far one is held at
+    (``sizing.capped_stop``): a call the desk gave a wide stop has done worst,
+    and holding its stop nearer must not make it rank better.
+    """
     side = SIDE.get(call.rating, 0)
-    stop, _ = stop_for(call, price, default_stop_pct)
+    stop, _ = stop_for(call, price, default_stop_pct, max_pct=0)
     reward, risk = levels_pct(side, price, call.target, stop, default_stop_pct)
     return score_call(reward, risk, call.rating, call.risk_level, age_days(call.decided, as_of),
                       balances_book(side, net_value), min_risk_pct=default_stop_pct)

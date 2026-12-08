@@ -86,8 +86,12 @@ def load_decision(ref: DecisionRef) -> dict:
     return json.loads(ref.path.read_text(encoding="utf-8"))
 
 
-def decision_summary(state: dict, close: float | None, default_stop_pct: float) -> dict:
-    """The decision's numbers: rating, risk, size, stop (with its source), target, expected move."""
+def decision_summary(state: dict, close: float | None, default_stop_pct: float, entry: float | None = None) -> dict:
+    """The decision's numbers: rating, risk, size, stop (with its source), target, expected move.
+
+    With a ``close`` the stop is the one that would stand (the default when the desk gave none, the
+    limit when it gave one too far off, measured from ``entry`` for a position held); with none it is
+    the desk's own, as written."""
     pm = state.get("final_trade_decision") or ""
     ra = state.get("risk_assessment") or ""
     tr = state.get("trader_investment_plan") or ""
@@ -102,7 +106,7 @@ def decision_summary(state: dict, close: float | None, default_stop_pct: float) 
         stop=rm_stop or tr_stop,
         stop_from="Risk Manager" if rm_stop else ("Trader" if tr_stop else ""),
     )
-    stop, stop_from = stop_for(call, close, default_stop_pct) if close and SIDE.get(call.rating) else (call.stop, call.stop_from)
+    stop, stop_from = stop_for(call, close, default_stop_pct, entry) if close and SIDE.get(call.rating) else (call.stop, call.stop_from)
     return {
         "rating": call.rating,
         "side": {1: "long", -1: "short"}.get(SIDE.get(call.rating, 0), "none"),
@@ -157,7 +161,7 @@ def positions_view(holdings, decisions: dict[str, DecisionRef], default_stop_pct
             "to_stop_pct": None, "to_target_pct": None,
         }
         if ref is not None:
-            summary = decision_summary(load_decision(ref), price, default_stop_pct)
+            summary = decision_summary(load_decision(ref), price, default_stop_pct, h.avg_entry_price or None)
             row.update(decision_date=ref.date, run=ref.run, decision=summary)
             d = 1 if h.qty > 0 else -1
             if price and summary["stop"]:

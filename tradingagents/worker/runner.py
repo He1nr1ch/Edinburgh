@@ -25,6 +25,7 @@ from tradingagents.worker.duty import Action, Duty, Finding, WorkerContext
 from tradingagents.worker import trmnl
 from tradingagents.worker.notify import send_email
 from tradingagents.dataflows.vendors.alpaca import latest_price
+from tradingagents.sizing import capped_stop
 from tradingagents.worker.policy import _number, newest_levels, refusal, stale_levels, too_early
 from tradingagents.worker.state import WorkerState
 from tradingagents.web.snapshots import write_snapshot
@@ -401,6 +402,8 @@ def place_book(config: dict, dry_run: bool = False) -> list[str]:
             # shares are counted at the price they are bought at.
             live = _live_price(o["ticker"])
             turned, stop, target, decided = newest_levels(o, decisions, default_stop)
+            # The stop it will be held to: the desk's, no further than the limit from the price it opens at.
+            stop, _ = capped_stop(1 if o["side"] == "long" else -1, live, stop)
             stale = turned or stale_levels(o["side"], live, stop, target, float(config.get("min_target_pct") or 0),
                                            float(config.get("entry_min_stop_pct") or 0), _number(o.get("price")),
                                            float(config.get("entry_max_run_pct") or 0),

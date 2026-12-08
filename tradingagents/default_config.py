@@ -57,7 +57,7 @@ _ENV_OVERRIDES = {
     "TRADINGAGENTS_MIN_PRICE":               "min_price",
     "TRADINGAGENTS_MAX_POSITIONS":           "max_positions",
     "TRADINGAGENTS_DEFAULT_STOP_PCT":        "default_stop_pct",
-    "TRADINGAGENTS_STOP_SCAN_PCT":           "stop_scan_pct",
+    "TRADINGAGENTS_MAX_STOP_PCT":            "max_stop_pct",
     "TRADINGAGENTS_GROSS_PCT":               "gross_pct",
     "TRADINGAGENTS_POSITION_CAP_PCT":        "position_cap_pct",
     "TRADINGAGENTS_BENCH_SIZE":              "bench_size",
@@ -416,10 +416,11 @@ def build_default_config() -> dict:
         # When the Risk Manager and the Trader give no usable stop, the stop is this
         # far from the close against the position: below for a long, above for a short.
         "default_stop_pct": 2.0,
-        # The Watcher's opening scan: on the day's first pass, every position whose
-        # stop stands further than this from the price is named in the record. It
-        # reports only; no stop is moved and no order is sent. 0 turns it off.
-        "stop_scan_pct": 6.0,
+        # No stop stands further than this from the entry (the user's rule,
+        # 2026-12-08): a stop the desk puts further off is held at this distance,
+        # for a position held and for one about to be opened, and the Watcher's
+        # opening scan records each stop it pulled in. 0 sets no limit.
+        "max_stop_pct": 6.0,
         # The book's gross exposure (longs plus shorts) as % of equity, and the
         # most one name may be.
         "gross_pct": 75.0,

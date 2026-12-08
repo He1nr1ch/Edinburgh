@@ -46,17 +46,47 @@ class Call:
         return side * (self.target / close - 1) * 100
 
 
-def stop_for(call: Call, close: float, default_pct: float) -> tuple[float, str]:
+def max_stop_pct() -> float:
+    """The furthest a stop may stand from a position's entry, in percent (``max_stop_pct``); 0 sets no limit."""
+    from tradingagents.dataflows.config import get_config
+
+    return float(get_config().get("max_stop_pct") or 0)
+
+
+def capped_stop(side: int, entry: float | None, stop: float | None, source: str = "",
+                max_pct: float | None = None) -> tuple[float | None, str]:
+    """``stop`` held to at most ``max_pct`` from ``entry`` on the losing side, and where it then comes from.
+
+    The user's rule (2026-12-08): no stop stands more than 6% from the entry.
+    The desk's calls with a stop further off than that lost the most (over
+    4,029 settled calls, -1.9% on average with a stop past 10% and -0.5% from 6%
+    to 10%, against about nothing under 4%), so a wider stop is pulled in to
+    the limit, for a position held and for one about to be opened alike. A
+    nearer stop is left as the desk gave it.
+    """
+    limit = max_stop_pct() if max_pct is None else max_pct
+    if not (limit > 0 and side and entry and stop):
+        return stop, source
+    furthest = round(entry * (1 - side * limit / 100), 2)
+    if (stop - furthest) * side < 0:
+        return furthest, f"{limit:g}% limit ({source or 'desk'} gave {stop:,.2f})"
+    return stop, source
+
+
+def stop_for(call: Call, close: float, default_pct: float, entry: float | None = None,
+             max_pct: float | None = None) -> tuple[float, str]:
     """The stop to place, and where it came from.
 
     The desk's stop when it gave one on the losing side of the close; else, by
     the user's rule, ``default_pct`` from the close against the position (below
     for a long, above for a short). A stop on the profit side would never
-    protect anything, so it counts as none.
+    protect anything, so it counts as none. The desk's stop is held to the
+    limit of :func:`capped_stop`, measured from ``entry`` for a position held
+    and from the close for a call not yet opened.
     """
     side = SIDE.get(call.rating, 0)
     if call.stop and side and (call.stop - close) * side < 0:
-        return call.stop, call.stop_from or "desk"
+        return capped_stop(side, entry or close, call.stop, call.stop_from or "desk", max_pct)
     return round(close * (1 - side * default_pct / 100), 2), f"default {default_pct:g}%"
 
 

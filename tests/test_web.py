@@ -44,9 +44,12 @@ def test_the_newest_decision_per_ticker_wins(tmp_path):
 
 @pytest.mark.unit
 def test_the_summary_carries_the_sizing_rules_stop_and_the_expected_move():
-    summary = data.decision_summary(COIN | {"company_of_interest": "COIN"}, close=151.50, default_stop_pct=2)
+    summary = data.decision_summary(COIN | {"company_of_interest": "COIN"}, close=153.50, default_stop_pct=2)
     assert (summary["rating"], summary["side"], summary["stop"], summary["stop_from"]) == ("Underweight", "short", 162.02, "Risk Manager")
-    assert summary["target"] == 120 and summary["expected_move_pct"] == pytest.approx(20.79, abs=0.01)
+    assert summary["target"] == 120 and summary["expected_move_pct"] == pytest.approx(21.82, abs=0.01)
+    # A stop further than the 6% limit from the entry is held at the limit, and says whose it was.
+    held = data.decision_summary(COIN | {"company_of_interest": "COIN"}, close=140.0, default_stop_pct=2, entry=150.0)
+    assert (held["stop"], held["stop_from"]) == (159.0, "6% limit (Risk Manager gave 162.02)")
 
     no_stop = data.decision_summary({"final_rating": "Overweight", "final_trade_decision": "**Price Target**: 110"}, 100.0, 2)
     assert (no_stop["stop"], no_stop["stop_from"]) == (98.0, "default 2%")

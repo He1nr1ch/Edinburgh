@@ -273,7 +273,7 @@ def positions_view(mirror: Account, main: Account, decisions: dict, default_stop
             row["matched"] = int(round(d.qty)) == -int(round(h.qty))
         ref = decisions.get(h.symbol.upper())
         if ref is not None:
-            s = data.decision_summary(data.load_decision(ref), price, default_stop_pct)
+            s = data.decision_summary(data.load_decision(ref), price, default_stop_pct, (d.avg_entry_price or None) if d is not None else None)
             row["decision_date"] = ref.date
             row["stop"], row["target"] = s.get("target"), s.get("stop")      # swapped: hers are the desk's the other way
             sign = 1 if h.qty > 0 else -1

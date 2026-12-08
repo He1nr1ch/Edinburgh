@@ -231,8 +231,11 @@ def test_the_stop_guard_closes_a_position_through_its_stop_and_leaves_the_rest(t
 
 
 @pytest.mark.unit
-def test_the_opening_scan_names_each_wide_stop_once_a_day_and_changes_nothing(tmp_path):
-    from tradingagents.worker.stops import StopScanDuty
+def test_a_stop_past_the_limit_is_held_at_it_and_the_opening_scan_says_so(tmp_path):
+    from tradingagents.dataflows.config import run_config
+    from tradingagents.sizing import Call, capped_stop, stop_for
+    from tradingagents.web import data
+    from tradingagents.worker.stops import StopDuty, StopScanDuty, desk_stop, standing_stop
 
     _decision(tmp_path, "RDDT", "2026-12-04", final_rating="Underweight",
               risk_assessment="**Maximum Position**: 2\n\n**Stop Loss**: 131.85\n", final_trade_decision="**Price Target**: 85.4\n")
@@ -240,31 +243,58 @@ def test_the_opening_scan_names_each_wide_stop_once_a_day_and_changes_nothing(tm
               risk_assessment="**Maximum Position**: 5\n\n**Stop Loss**: 904.6\n", final_trade_decision="**Price Target**: 1152\n")
     _decision(tmp_path, "T", "2026-12-04", final_rating="Underweight",
               risk_assessment="**Maximum Position**: 2\n\n**Stop Loss**: 24.2\n", final_trade_decision="**Price Target**: 21.5\n")
-    cfg = {**CONFIG, "results_dir": str(tmp_path), "default_stop_pct": 2.0, "stop_scan_pct": 6.0}
-    rddt = Holding("RDDT", -20, -1_940.0, 94.09, "us_equity")            # short at 97.00; stop 131.85 is 26.4% above
-    regn = Holding("REGN", 4, 4_075.36, 994.05, "us_equity")             # long at 1,018.84; stop 904.60 is 12.6% below
-    t = Holding("T", -146, -3_343.4, 23.22, "us_equity")                 # short at 22.90; stop 24.20 is 5.4% above
-    orphan = Holding("ZZZ", 50, 5_000.0, 100.0, "us_equity")             # no decision: the 2% default, 2.0% away
+    cfg = {**CONFIG, "results_dir": str(tmp_path), "default_stop_pct": 2.0}
+    rddt = Holding("RDDT", -20, -1_940.0, 94.09, "us_equity")            # short from 94.09: the desk's 131.85 is 40.1% off
+    regn = Holding("REGN", 4, 4_075.36, 994.05, "us_equity")             # long from 994.05: the desk's 904.60 is 9.0% off
+    t = Holding("T", -146, -3_343.4, 23.22, "us_equity")                 # short from 23.22: 24.20 is 4.2% off, within the limit
+    orphan = Holding("ZZZ", 50, 5_000.0, 100.0, "us_equity")             # no decision: the 2% default
+    decisions = data.find_decisions(tmp_path)
+
+    # The rule itself: a wider stop is held at 6% from the entry on the losing side, a nearer one is the desk's.
+    assert capped_stop(-1, 94.09, 131.85, "Risk Manager", 6.0) == (99.74, "6% limit (Risk Manager gave 131.85)")
+    assert capped_stop(1, 994.05, 904.6, "Risk Manager", 6.0) == (934.41, "6% limit (Risk Manager gave 904.60)")
+    assert capped_stop(-1, 23.22, 24.2, "Risk Manager", 6.0) == (24.2, "Risk Manager")
+    assert capped_stop(-1, 94.09, 131.85, "Risk Manager", 0) == (131.85, "Risk Manager")          # 0 sets no limit
+    # A call not yet opened is held to the limit from the close it is sized on.
+    assert stop_for(Call("RDDT", "Underweight", None, stop=131.85, stop_from="Trader"), 97.0, 2.0) == (102.82, "6% limit (Trader gave 131.85)")
+
+    assert desk_stop(rddt, decisions, 2.0) == (131.85, "Risk Manager")
+    assert standing_stop(rddt, decisions, 2.0) == (99.74, "6% limit (Risk Manager gave 131.85)")
+    assert standing_stop(t, decisions, 2.0) == (24.2, "Risk Manager") and standing_stop(orphan, decisions, 2.0) == (98.0, "default 2%")
+
     state = WorkerState(tmp_path / "state.json")
     now = datetime(2026, 12, 7, 14, 30, tzinfo=UTC)                       # 09:30 in New York
     ctx = WorkerContext(Account(100_000, 0, True, (t, regn, rddt, orphan)), now, cfg, state)
-
     findings = StopScanDuty().run(ctx)
-    assert [(f.symbol, f.severity, f.action) for f in findings] == [("RDDT", "notable", None), ("REGN", "notable", None)]   # widest first
-    assert "opening scan, stop 131.85 (Risk Manager) is 26.4% from the price 97.00, over the 6% the scan flags" in findings[0].headline
-    assert "12.6% from the price 1,018.84" in findings[1].headline and findings[1].headline.startswith("long REGN")
-    assert findings[0].detail.startswith("697 is at risk") and "changes nothing" in findings[0].detail
+    assert [(f.symbol, f.severity, f.action) for f in findings] == [("RDDT", "notable", None), ("REGN", "notable", None)]   # furthest first
+    assert ("opening scan, the desk's stop 131.85 (Risk Manager) is 40.1% from the entry 94.09; "
+            "the stop is now 99.74, the 6% limit") in findings[0].headline
+    assert findings[0].detail.startswith("The most the position can lose to its stop falls from 755 to 113 on 20 shares.")
+    assert "The stop order at the broker is moved to 99.74." in findings[0].detail
     assert StopScanDuty.from_the_open and state.day("2026-12-07")["stop_scan"]
+    assert StopScanDuty().run(ctx) == []                                  # said once, not on every pass
 
-    assert StopScanDuty().run(ctx) == []                                  # once a day, whatever the passes after find
+    # The stop guard acts on the limit: at 100.50 the short is through 99.74, though far from the desk's 131.85.
+    through = Holding("RDDT", -20, -2_010.0, 94.09, "us_equity")
+    [hit] = StopDuty().run(WorkerContext(Account(100_000, 0, True, (through,)), now, cfg, state))
+    assert (hit.symbol, hit.action.kind, hit.action.side) == ("RDDT", "exit", "buy") and "6% limit" in hit.headline
+    [said] = StopScanDuty().run(WorkerContext(Account(100_000, 0, True, (through,)), now, cfg, WorkerState(tmp_path / "b.json")))
+    assert "The price 100.50 is already through 99.74: the stop guard closes the position." in said.detail
+
+    # A stop the desk moves during the day is said when it moves; the next morning starts again.
+    _decision(tmp_path, "RDDT", "2026-12-07", final_rating="Underweight",
+              risk_assessment="**Maximum Position**: 2\n\n**Stop Loss**: 120\n", final_trade_decision="**Price Target**: 85.4\n")
+    assert [f.symbol for f in StopScanDuty().run(ctx)] == ["RDDT"]
     later = WorkerContext(ctx.account, datetime(2026, 12, 8, 14, 30, tzinfo=UTC), cfg, state)
-    assert len(StopScanDuty().run(later)) == 2                            # and again the next morning
+    assert [f.symbol for f in StopScanDuty().run(later)] == ["RDDT", "REGN"]
 
     quiet = WorkerContext(Account(100_000, 0, True, (t, orphan)), now, cfg, WorkerState(tmp_path / "other.json"))
     [none] = StopScanDuty().run(quiet)
-    assert (none.severity, none.headline) == ("info", "opening scan: no stop is more than 6% from the price")   # the scan ran, and says so
-    off = WorkerContext(ctx.account, now, {**cfg, "stop_scan_pct": 0}, WorkerState(tmp_path / "off.json"))
-    assert StopScanDuty().run(off) == []
+    assert (none.severity, none.headline) == ("info", "opening scan: no stop is more than 6% from its entry")   # the scan ran, and says so
+    assert StopScanDuty().run(quiet) == []
+    with run_config({**cfg, "max_stop_pct": 0}):
+        assert StopScanDuty().run(WorkerContext(ctx.account, now, cfg, WorkerState(tmp_path / "off.json"))) == []
+        assert standing_stop(rddt, decisions, 2.0) == (131.85, "Risk Manager")
 
 
 @pytest.mark.unit
@@ -274,6 +304,7 @@ def test_the_review_is_told_what_the_watchers_code_cannot_be_taught(monkeypatch)
     monkeypatch.setattr(daily, "_facts_text", lambda facts: "the day")
     prompt = daily._prompt({}, "")
     assert "are code, not a model: they read no lessons" in prompt and "addressed to the Desk" in prompt
+    assert "No stop stands more than 6% from a position's entry" in prompt and "the order at the broker is moved to it" in prompt
     assert "marked 'opening scan'" in prompt and "the scan ran all the same" in prompt
     assert "No agent looks at the book before the open" in prompt
 
