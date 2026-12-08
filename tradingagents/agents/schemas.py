@@ -335,7 +335,7 @@ class ResearchPlan(Envelope):
     the evidence and asks neither.
     """
 
-    model_config = ConfigDict(json_schema_extra=_always_asked("pre_mortem", "against_consensus"))
+    model_config = ConfigDict(json_schema_extra=_always_asked("pre_mortem", "against_consensus", "adopted"))
 
     pre_mortem: str = Field(
         default="",
@@ -376,6 +376,16 @@ class ResearchPlan(Envelope):
             "Speak naturally, as if to a teammate."
         ),
     )
+    adopted: str = Field(
+        default="",
+        description=(
+            "One sentence for the desk's record, in this form: 'Adopted Bull on <argument>' "
+            "or 'Adopted Bear on <argument>'. The argument is the one that decided the "
+            "recommendation: the specific catalyst, structural weakness, valuation gap or "
+            "technical level, with its figure, not a sector or a general condition. For a "
+            "Hold: 'Adopted neither: <what kept the evidence balanced>'."
+        ),
+    )
     strategic_actions: str = Field(
         description=(
             "Concrete steps for the trader to implement the recommendation, "
@@ -398,6 +408,7 @@ def render_research_plan(plan: ResearchPlan) -> str:
         f"**Recommendation**: {plan.recommendation.value}",
         "",
         f"**Rationale**: {plan.rationale}",
+        *(["", f"**Adopted**: {plan.adopted.strip()}"] if plan.adopted.strip() else []),
         "",
         f"**Strategic Actions**: {plan.strategic_actions}",
         *(["", f"**Pre-mortem**: {plan.pre_mortem.strip()}"] if plan.pre_mortem.strip() else []),
@@ -502,7 +513,7 @@ class RiskAssessment(Envelope):
     feedback loop scores the stance against the outcome.
     """
 
-    model_config = ConfigDict(json_schema_extra=_always_asked("stop_loss"))
+    model_config = ConfigDict(json_schema_extra=_always_asked("stop_loss", "adopted"))
 
     risk_level: RiskLevel = Field(
         description=(
@@ -537,6 +548,15 @@ class RiskAssessment(Envelope):
             "level, ceiling and stop are given in their own fields, not repeated here."
         ),
     )
+    adopted: str = Field(
+        default="",
+        description=(
+            "One sentence for the desk's record, in this form: 'Adopted <Aggressive, "
+            "Conservative or Neutral> on <stance, ceiling or stop> because <argument>'. Name "
+            "the risk analyst whose argument decided the assessment, what it decided, and "
+            "the data point or price level that was decisive, with its figure."
+        ),
+    )
 
     @field_validator("max_position_pct", mode="before")
     @classmethod
@@ -567,6 +587,7 @@ def render_risk_assessment(assessment: RiskAssessment) -> str:
         f"**Stop Loss**: {stop}",
         "",
         f"**Rationale**: {assessment.rationale}",
+        *(["", f"**Adopted**: {assessment.adopted.strip()}"] if assessment.adopted.strip() else []),
         *envelope_lines(assessment),
     ])
 

@@ -222,6 +222,8 @@ def gather(config: dict, day: str) -> dict:
     if last.get("date"):
         last["decisions"] = len(list(results.glob(f"backtest/*/*/TradingAgentsStrategy_logs/full_states_log_{last['date']}.json")))
 
+    adoptions, adoption_cover = _adoptions(results, txns, last.get("date") or decided_on)
+
     try:
         store = FeedbackStore(config)
         card, decisions_r = store.scorecard(), store.r_record()
@@ -254,7 +256,76 @@ def gather(config: dict, day: str) -> dict:
         "usage": {"total": spend.get("total", {}), "by_agent": spend.get("by_agent", {}), "by_host": spend.get("by_host", {})},
         "errors": model_errors,
         "scorecard": card,
+        # Which argument each manager adopted, for the day's entries, and how many of the cycle's decisions say so.
+        "adoptions": adoptions, "adoption_cover": adoption_cover,
     }
+
+
+def _adoptions(results: Path, txns: list[dict], cycle_date: str) -> tuple[list[dict], dict]:
+    """The managers' adoption lines for the day's entries, and their count over the cycle's decisions.
+
+    An entry's line comes from the decision it was opened on (its ``decided``
+    date), else the ticker's newest. The count says how far the record can be
+    relied on: a manager that leaves the line out of half its decisions has
+    not kept the log, whatever the day's few entries show.
+    """
+    from tradingagents.feedback.extract import adoption_line
+    from tradingagents.web import data
+    from tradingagents.web.transactions import OPENS
+
+    def lines(path: Path) -> tuple[str, str]:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        return state.get("investment_plan") or "", state.get("risk_assessment") or ""
+
+    every = data.all_decisions(results)
+    entries = []
+    for t in txns:
+        if t["flow"] != "in" or t["kind"] not in OPENS:
+            continue
+        refs = every.get(t["ticker"]) or every.get(t["ticker"].upper()) or []
+        ref = next((r for r in refs if r.date == t.get("decided")), refs[0] if refs else None)
+        if ref is None:
+            continue
+        try:
+            plan, assessment = lines(ref.path)
+        except (OSError, ValueError):
+            continue
+        entries.append({"ticker": t["ticker"], "position": t["position"], "decided": ref.date,
+                        "research_manager": adoption_line(plan), "risk_manager": adoption_line(assessment)})
+    cover = {"date": cycle_date, "plans": 0, "plans_with": 0, "assessments": 0, "assessments_with": 0}
+    for path in results.glob(f"backtest/*/*/TradingAgentsStrategy_logs/full_states_log_{cycle_date}.json"):
+        try:
+            plan, assessment = lines(path)
+        except (OSError, ValueError):
+            continue
+        if plan.strip():
+            cover["plans"] += 1
+            cover["plans_with"] += bool(adoption_line(plan))
+        if assessment.strip():
+            cover["assessments"] += 1
+            cover["assessments_with"] += bool(adoption_line(assessment))
+    return entries, cover
+
+
+def _adoption_lines(f: dict, cut: int | None = 260) -> list[str]:
+    """The adoption log as the review and the report read it."""
+    out = []
+    for a in f.get("adoptions") or []:
+        said = "; ".join(f"{who}: {(a[key][:cut] if cut else a[key]) or 'no adoption line'}"
+                         for who, key in (("Research Manager", "research_manager"), ("Risk Manager", "risk_manager")))
+        out.append(f"- {a['position']} {a['ticker']} (decision of {a['decided']}): {said}")
+    c = f.get("adoption_cover") or {}
+    if c.get("plans") or c.get("assessments"):
+        out.append(f"Adoption lines in the decisions on {c['date']}'s close: Research Manager {c['plans_with']} of "
+                   f"{c['plans']} plans, Risk Manager {c['assessments_with']} of {c['assessments']} assessments.")
+    return out
+
+
+def _by_call(st: dict) -> str:
+    """An agent's score broken down by the call it made: for the Risk Manager, the stance it adopted."""
+    parts = [f"{call} {b['hits']}/{b['n']}" + (f" ({b['mean']:+.1%})" if b.get("mean") is not None else "")
+             for call, b in sorted((st.get("by_call") or {}).items(), key=lambda kv: -kv[1].get("n", 0)) if b.get("n")]
+    return "; by call: " + ", ".join(parts) if parts else ""
 
 
 # --- the review --------------------------------------------------------------
@@ -318,6 +389,11 @@ def _facts_text(f: dict) -> str:
     if f["findings"]:
         lines.append("Watcher findings (urgent and notable):")
         lines += [f"- {x[:220]}" for x in f["findings"][:25]]
+    log = _adoption_lines(f)
+    if log:
+        lines.append("Adoption log (the argument each manager adopted, in its own words) for today's entries:"
+                     if f.get("adoptions") else "Adoption log:")
+        lines += log
     s = f["sweep"]
     if s.get("cycle"):
         lines += _sweep_lines(s)
@@ -340,7 +416,7 @@ def _facts_text(f: dict) -> str:
         for agent, st in f["scorecard"].items():
             if st.get("n"):
                 mean = f", {st['mean']:+.1%}" if st.get("mean") is not None else ""
-                lines.append(f"- {agent}: {st['hits']}/{st['n']}{mean}")
+                lines.append(f"- {agent}: {st['hits']}/{st['n']}{mean}{_by_call(st)}")
     if f.get("decisions_r"):
         lines.append("Settled decisions in R (each call trading its own stop and target over its window): " + _decisions_r_text(f["decisions_r"]))
     return "\n".join(lines)
@@ -397,7 +473,13 @@ def _prompt(facts: dict, prior_lessons: str) -> str:
         "no such finding had no stop past the limit, and the scan ran all the same. A stop's distance from the "
         "price can still exceed 6% on a position in profit; that is the price having moved away from the stop, "
         "not a wide stop. No agent looks at the book before the open: the Risk "
-        "Manager sets a stop for one ticker when it is analysed and is not asked again in the morning.\n\n"
+        "Manager sets a stop for one ticker when it is analysed and is not asked again in the morning. "
+        "The adoption log is in the record: the Research Manager states which side's argument it adopted and the "
+        "Risk Manager which risk analyst's, each in a field of its own answer, and the record quotes both for every "
+        "position opened today and counts how many of the cycle's decisions carry one. The scorecard is broken "
+        "down by the call each agent made, which for the Risk Manager is the stance it adopted: that breakdown is "
+        "the attribution of its score. Judge the arguments quoted; do not report the log as absent when it is "
+        "there.\n\n"
         f"Today's record:\n{_facts_text(facts)}\n\n"
         + (f"Lessons already on record (do not repeat them; refine or contradict them if today's evidence warrants):\n{prior_lessons}\n\n" if prior_lessons else "")
         + "Review the day as the desk's own reflections do: specific, terse, every figure cited, no praise and no "
@@ -512,11 +594,15 @@ def render(facts: dict, rev: DailyReview | None) -> str:
             out += [f"- **{t}**: {why[:200]}" for t, why in e["failed_tickers"].items()]
         out.append("")
     if f["scorecard"]:
-        out += ["## Feedback scorecard (settled decisions)", "| Agent | Right / judged | Mean return |", "|---|---:|---:|"]
+        out += ["## Feedback scorecard (settled decisions)", "| Agent | Right / judged | Mean return | By call |", "|---|---:|---:|---|"]
         for agent, st in f["scorecard"].items():
             if st.get("n"):
-                out.append(f"| {agent} | {st['hits']}/{st['n']} | {f'{st['mean']:+.1%}' if st.get('mean') is not None else '—'} |")
+                out.append(f"| {agent} | {st['hits']}/{st['n']} | {f'{st['mean']:+.1%}' if st.get('mean') is not None else '—'} "
+                           f"| {_by_call(st).removeprefix('; by call: ') or '—'} |")
         out.append("")
+    log = _adoption_lines(f, cut=None)
+    if log:
+        out += ["## Adoption log"] + log + [""]
     if f.get("decisions_r"):
         out += ["## Settled decisions in R", "Each call trading its own stop and target over its holding window.", "",
                 "| Calls | Scored | Total | Mean per call |", "|---|---:|---:|---:|"]

@@ -165,6 +165,57 @@ def test_the_daily_report_gathers_the_day_and_the_review_teaches(tmp_path, monke
 
 
 @pytest.mark.unit
+def test_the_review_reads_the_adoption_log_and_the_scorecard_by_call(tmp_path, monkeypatch):
+    from tradingagents.agents.schemas import (ResearchPlan, RiskAssessment, render_research_plan, render_risk_assessment)
+    from tradingagents.feedback.extract import adoption_line
+
+    # Each manager says which argument it adopted in a field of its own, which its schema always asks for.
+    plan = ResearchPlan(recommendation="Overweight", rationale="r", strategic_actions="a",
+                        adopted="Adopted Bull on the 40.6% FCF margin with zero debt.")
+    assessment = RiskAssessment(risk_level="Conservative", max_position_pct=2, stop_loss=344.41, rationale="r",
+                                adopted="Adopted Conservative on stop because the 344.41 low is 1.7 ATRs away.")
+    assert "adopted" in ResearchPlan.model_json_schema()["required"] and "adopted" in RiskAssessment.model_json_schema()["required"]
+    assert "**Adopted**: Adopted Bull on the 40.6% FCF margin with zero debt." in render_research_plan(plan)
+    assert adoption_line(render_risk_assessment(assessment)) == "Adopted Conservative on stop because the 344.41 low is 1.7 ATRs away."
+    assert "**Adopted**" not in render_risk_assessment(RiskAssessment(risk_level="Neutral", max_position_pct=5, rationale="r"))
+    # A decision from before the field carries the sentence in its rationale, figures and all; one without says nothing.
+    old = "**Rationale**: The trend is down. Adopted Bear on the break of the 200 SMA ($149.43), 35% above. The rest is noise."
+    assert adoption_line(old) == "Adopted Bear on the break of the 200 SMA ($149.43), 35% above."
+    assert adoption_line("**Rationale**: The desk adopted nothing in particular.") == "" and adoption_line("") == ""
+
+    cfg = _cfg(tmp_path)
+    _day_data(tmp_path, cfg, monkeypatch)
+    folder = tmp_path / "backtest" / "r" / "GD" / "TradingAgentsStrategy_logs"
+    (folder / "full_states_log_2026-11-09.json").write_text(json.dumps({
+        "company_of_interest": "GD", "final_rating": "Overweight", "investment_plan": render_research_plan(plan),
+        "risk_assessment": render_risk_assessment(assessment), "final_trade_decision": "**Price Target**: 480\n"}))
+    other = tmp_path / "backtest" / "r" / "ACGL" / "TradingAgentsStrategy_logs"
+    other.mkdir(parents=True)
+    (other / "full_states_log_2026-11-09.json").write_text(json.dumps({
+        "company_of_interest": "ACGL", "final_rating": "Overweight", "investment_plan": "**Recommendation**: Overweight\n\n**Rationale**: r",
+        "risk_assessment": "", "final_trade_decision": "**Price Target**: 125\n"}))
+    facts = daily.gather(cfg, "2026-11-09")
+    by = {a["ticker"]: a for a in facts["adoptions"]}
+    assert by["GD"]["research_manager"].startswith("Adopted Bull on the 40.6% FCF margin") and by["GD"]["risk_manager"].startswith("Adopted Conservative on stop")
+    assert by["ACGL"]["research_manager"] == "" and "TROW" not in by           # no decision on record for TROW: nothing to quote
+    assert facts["adoption_cover"] == {"date": "2026-11-09", "plans": 2, "plans_with": 1, "assessments": 1, "assessments_with": 1}
+    text = daily._facts_text(facts)
+    assert ("- long GD (decision of 2026-11-09): Research Manager: Adopted Bull on the 40.6% FCF margin with zero debt.; "
+            "Risk Manager: Adopted Conservative on stop because the 344.41 low is 1.7 ATRs away.") in text
+    assert "- long ACGL (decision of 2026-11-09): Research Manager: no adoption line; Risk Manager: no adoption line" in text
+    assert "Research Manager 1 of 2 plans, Risk Manager 1 of 1 assessments." in text
+    assert "## Adoption log" in daily.render(facts, None)
+
+    # The scorecard is broken down by the call made: for the Risk Manager, the stance it adopted.
+    facts["scorecard"] = {"risk_manager": {"n": 29, "hits": 18, "mean": -0.003, "by_call": {
+        "Neutral": {"n": 9, "hits": 4, "mean": -0.011}, "Conservative": {"n": 16, "hits": 12, "mean": 0.004}, "Aggressive": {"n": 4, "hits": 2, "mean": None}}}}
+    assert "- risk_manager: 18/29, -0.3%; by call: Conservative 12/16 (+0.4%), Neutral 4/9 (-1.1%), Aggressive 2/4" in daily._facts_text(facts)
+    assert "| risk_manager | 18/29 | -0.3% | Conservative 12/16 (+0.4%), Neutral 4/9 (-1.1%), Aggressive 2/4 |" in daily.render(facts, None)
+    prompt = daily._prompt(facts, "")
+    assert "The adoption log is in the record" in prompt and "do not report the log as absent when it is there" in prompt
+
+
+@pytest.mark.unit
 def test_the_weekly_report_aggregates_the_days_and_sets_the_standing_lessons(tmp_path, monkeypatch):
     cfg = _cfg(tmp_path)
     _day_data(tmp_path, cfg, monkeypatch)

@@ -51,6 +51,7 @@ Write these sections, in this order, starting with the recommendation on its own
 
 - **Recommendation**: exactly one of Buy / Overweight / Hold / Underweight / Sell
 - **Rationale**: which arguments decided it
+- **Adopted**: one sentence, 'Adopted Bull on ...' or 'Adopted Bear on ...', naming the catalyst, weakness, valuation gap or level that decided it; 'Adopted neither: ...' for a Hold
 - **Strategic Actions**: concrete steps for the trader, sized against a standard allocation
 - **Pre-mortem**: the position was taken and stopped out at a loss five sessions later; what most likely happened, from this stock's own evidence
 - **Against Consensus**: what the market already believes about this stock and where your view differs; say so when it simply agrees

@@ -30,6 +30,29 @@ def labelled_number(text: str, label: str) -> float | None:
         return None
 
 
+_ADOPTED_FIELD = re.compile(r"^[*_]*Adopted[*_]*\s*:\s*[*_]*\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+_ADOPTED_PROSE = re.compile(r"\bAdopted (?:the )?(?:Bull|Bear|Aggressive|Conservative|Neutral|neither)\b"
+                            r".*?(?:\.(?=\s|$)|$)", re.IGNORECASE | re.MULTILINE)
+
+
+def adoption_line(text: str) -> str:
+    """Which argument a manager adopted, as it said so: its ``Adopted`` field, else the sentence in its rationale.
+
+    The Research Manager names the side (Bull or Bear) and the Risk Manager the
+    risk analyst (Aggressive, Conservative or Neutral), each with the argument
+    that decided it. Decisions from before the field existed carry the sentence
+    in the rationale, when the manager wrote one; "" when there is none.
+    """
+    if not text:
+        return ""
+    m = _ADOPTED_FIELD.search(text)
+    if m:
+        line = m.group(1).strip()
+        return line if line.lower().startswith("adopted") else f"Adopted {line}"
+    m = _ADOPTED_PROSE.search(text)
+    return m.group(0).strip() if m else ""
+
+
 _PROPOSAL_RE = re.compile(r"FINAL TRANSACTION PROPOSAL:\s*[*_]*\s*(BUY|SELL|HOLD)", re.IGNORECASE)
 _ACTION_RE = re.compile(r"[*_]*Action[*_]*\s*:\s*[*_]*\s*(Buy|Sell|Hold)\b", re.IGNORECASE)
 
