@@ -31,6 +31,7 @@ _ENV_OVERRIDES = {
     "TRADINGAGENTS_LLM_MAX_RETRIES":      "llm_max_retries",
     "TRADINGAGENTS_MAX_TOKENS":           "max_tokens",
     "TRADINGAGENTS_DEBATE_MAX_TOKENS":    "debate_max_tokens",
+    "TRADINGAGENTS_CONTRACT_RETRY_TEMPERATURE": "contract_retry_temperature",
     # Provider-specific reasoning/thinking knobs (None = each provider's own
     # default). Settable here for non-interactive runs; the CLI also offers an
     # interactive choice, which is skipped when the matching var is set.
@@ -278,6 +279,12 @@ def build_default_config() -> dict:
         # agent_calls wins; a debater with its thinking on needs one, since the
         # reasoning counts. 0 or None: no limit.
         "debate_max_tokens": 2000,
+        # The temperature of an agent's second attempt, when its first answer
+        # did not meet its contract (Ollama only). At the desk's 0 a turn that
+        # repeated itself tends to do so again when asked again: two of nine
+        # did on 2026-12-07 and their runs were closed. First answers stay at
+        # the desk's temperature. 0: the second attempt is as cold as the first.
+        "contract_retry_temperature": 0.6,
         # The Shadow Portfolio Manager (see shadow.py): every symbol's Portfolio
         # Manager prompt is also put to the deep tier's own model, at the same
         # moment, and both decisions are written side by side in

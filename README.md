@@ -112,6 +112,9 @@ a test fails if any other module builds a client or posts to the server itself.
   sound one is about 350), and one that reaches it is asked for once more with
   the reason. Any typed answer that is cut off, by its own limit or by a full
   context window, is reported as that instead of as "Invalid json output".
+  The second attempt at any typed answer is made at
+  `contract_retry_temperature` (0.6): at 0 a turn that repeated itself tends
+  to repeat itself again.
   `{"Neutral Analyst": {"max_tokens": 900}}` in `agent_calls` gives one agent
   a length of its own.
 - **The Shadow Portfolio Manager.** With `TRADINGAGENTS_SHADOW_PORTFOLIO_MANAGER=true`

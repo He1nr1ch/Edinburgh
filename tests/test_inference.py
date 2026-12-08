@@ -285,6 +285,43 @@ def test_a_typed_answer_that_was_cut_off_says_so_and_is_an_answer_that_did_not_f
 
 
 @pytest.mark.unit
+def test_the_second_attempt_at_a_typed_answer_is_warmer_and_the_first_is_not(monkeypatch):
+    # At temperature 0 a turn that repeated itself repeats itself again: NWSA and BMY on 2026-12-07.
+    from langchain_core.messages import AIMessage
+
+    from tradingagents.agents.schemas import DebateArgument
+    from tradingagents.agents.structured import bind_structured, decide
+    from tradingagents.dataflows import config as run_config
+
+    good = json.dumps({"argument": "Both sides miss the nuance.", "confidence": 0.6, "evidence": ["a"]})
+    asked = []
+
+    def answer(self, *a, **k):
+        asked.append(self.temperature)
+        cut = len(asked) % 2 == 1
+        return AIMessage('{"argument": "loop loop' if cut else good, usage_metadata={
+            "input_tokens": 7000, "output_tokens": 2000 if cut else 300, "total_tokens": 9000},
+            response_metadata={"done_reason": "length" if cut else "stop"})
+
+    monkeypatch.setattr(ChatOllama, "invoke", answer)
+    monkeypatch.setattr(run_config, "get_config", lambda: {"contract_retry_temperature": 0.6})
+    llm = _llm(temperature=0.0).with_call(max_tokens=2000)
+    result, verdict = decide(bind_structured(llm, DebateArgument, "Neutral Analyst"), "argue", "Neutral Analyst", catch=ValueError)
+    assert asked == [0.0, 0.6] and result.argument.startswith("Both sides") and verdict.attempts == 2
+    assert llm.temperature == 0.0                                           # the agent's own calls stay as they were
+
+    asked.clear()
+    monkeypatch.setattr(run_config, "get_config", lambda: {"contract_retry_temperature": 0})
+    decide(bind_structured(llm, DebateArgument, "Neutral Analyst"), "argue", "Neutral Analyst", catch=ValueError)
+    assert asked == [0.0, 0.0]                                              # 0: as cold as the first
+    asked.clear()
+    monkeypatch.setattr(run_config, "get_config", lambda: {"contract_retry_temperature": 0.6})
+    warm = _llm(temperature=0.8)                                            # an agent already warmer is not cooled
+    decide(bind_structured(warm, DebateArgument, "Neutral Analyst"), "argue", "Neutral Analyst", catch=ValueError)
+    assert asked == [0.8, 0.8]
+
+
+@pytest.mark.unit
 def test_an_agent_can_have_a_machine_of_its_own_with_a_longer_wait_allowed():
     # The Portfolio Manager alone on the large model on the PGX; the other managers stay with the tier.
     llm = _llm(idle_timeout=600, call_timeout=900, temperature=0.0)

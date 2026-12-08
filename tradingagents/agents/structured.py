@@ -5,7 +5,8 @@ Every agent follows the same pattern:
 1. At agent creation, wrap the LLM with ``with_structured_output(Schema)``
    so the model returns a typed Pydantic instance (see ``schemas.py``).
 2. At invocation, :func:`settle` runs the structured call. An answer that
-   fails validation is asked for once more, with the error quoted back. The
+   fails validation is asked for once more, with the error quoted back, and
+   at a temperature above the desk's (``contract_retry_temperature``). The
    answer is stamped into an :class:`AgentVerdict` (call, thesis, confidence,
    evidence, the model that answered, how long it took), which the node puts
    in the run's ``verdicts`` for the feedback store and anything else that
@@ -53,7 +54,7 @@ def bind_structured(llm: Any, schema: type[T], agent_name: str) -> Any | None:
     contract at all, and every call takes the configured fallback.
     """
     try:
-        return llm.with_structured_output(schema)
+        return Contract(llm, schema) if _varies_its_calls(llm) else llm.with_structured_output(schema)
     except (NotImplementedError, AttributeError) as exc:
         logger.warning(
             "%s: provider does not support with_structured_output (%s); "
@@ -64,6 +65,47 @@ def bind_structured(llm: Any, schema: type[T], agent_name: str) -> Any | None:
 
 
 ATTEMPTS = 2
+
+
+def _varies_its_calls(llm: Any) -> bool:
+    """Whether the client can make one call at a temperature of its own (Ollama's can)."""
+    from tradingagents.llm_clients.ollama_client import NormalizedChatOllama
+
+    return isinstance(llm, NormalizedChatOllama)
+
+
+class Contract:
+    """An agent's model bound to its schema, and the same model a little warmer for the second attempt.
+
+    At the desk's temperature of 0 the model takes the likeliest next token
+    every time, so an answer that went wrong by repeating itself tends to go
+    wrong the same way when asked again: of nine debater turns cut off at their
+    length on 2026-12-07, two repeated themselves on the second attempt too and
+    their runs were closed. The second attempt is therefore made at
+    ``contract_retry_temperature``, where there is one and the agent is not
+    already running that warm. Only for a client that can vary its calls
+    (Ollama's); any other is bound as it always was.
+    """
+
+    def __init__(self, llm: Any, schema: type[BaseModel]):
+        self.first = llm.with_structured_output(schema)
+        self._llm, self._schema, self._again = llm, schema, None
+
+    def invoke(self, prompt: Any, *args: Any, **kwargs: Any) -> Any:
+        return self.first.invoke(prompt, *args, **kwargs)
+
+    def again(self) -> Any:
+        """What the second attempt is put to: the warmer model, or the same one where there is none."""
+        if self._again is None:
+            from tradingagents.dataflows.config import get_config
+
+            warm = get_config().get("contract_retry_temperature")
+            own = getattr(self._llm, "temperature", None) or 0
+            if warm and own < float(warm):
+                self._again = self._llm.with_call(temperature=float(warm)).with_structured_output(self._schema)
+            else:
+                self._again = self.first
+        return self._again
 
 
 def contract_fallback() -> str:
@@ -100,9 +142,10 @@ def decide(structured_llm: Any | None, prompt: Any, agent_name: str, call: str |
         else:
             ask = prompt
             for attempts in range(1, ATTEMPTS + 1):
+                asked = structured_llm.again() if attempts > 1 and isinstance(structured_llm, Contract) else structured_llm
                 try:
                     with usage.as_agent(agent_name):
-                        result = structured_llm.invoke(ask)
+                        result = asked.invoke(ask)
                     if not isinstance(result, BaseModel):
                         # A thinking model can answer in plain text instead of
                         # filling the schema, leaving the parser nothing to return.
