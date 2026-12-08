@@ -82,7 +82,8 @@ HELD_WAIT_SECONDS = 15.0
 
 
 def _held_for_orders(exc: Exception) -> bool:
-    """Alpaca's refusal of an order for shares a waiting order still claims (code 40310000)."""
+    """Alpaca's refusal of an order while a waiting order stands in its way (code 40310000): one that still
+    claims the shares, or one on the other side ("potential wash trade")."""
     text = str(exc)
     return "40310000" in text or "insufficient qty available" in text
 
@@ -129,14 +130,24 @@ def _act(f: Finding, context: WorkerContext, market_open: bool, pending: set[str
     # shares a waiting sell has claimed, and a take-profit left behind after the
     # position is closed would fill later and open it the other way round.
     waiting = sum(1 for sym in open_now.values() if sym == a.symbol)
+    # An add first cancels the position's own stop, and only that: the stop is
+    # an order on the other side, and Alpaca refuses the add while it waits
+    # ("potential wash trade", 40310000), as it did every add the Watcher sent
+    # with a stop behind the position. The stops are brought in line again
+    # right after the duty's orders (``_protect``), for the larger position, or
+    # for the same one if the add fails.
+    own_stop = (context.state.stops.get(a.symbol.upper()) or {}).get("order_id") if a.kind == "add" and context.state else None
+    own_stop = own_stop if own_stop in open_now else None
     if why_not:
         f.outcome = f"not sent: {why_not}"
     elif dry_run:
         f.outcome = "dry run: not sent" + (f"; would first cancel {waiting} waiting order(s)"
-                                           if a.kind in ("exit", "trim") and waiting else "")
+                                           if a.kind in ("exit", "trim") and waiting else
+                                           "; would first cancel the position's stop" if own_stop else "")
     else:
         try:
-            cancelled = trading.cancel_orders_for(a.symbol, open_now) if a.kind in ("exit", "trim") else 0
+            cancelled = (trading.cancel_orders_for(a.symbol, open_now) if a.kind in ("exit", "trim")
+                         else trading.cancel_orders_for(a.symbol, {own_stop: a.symbol}) if own_stop else 0)
             order_id = _submit(a, wait=HELD_WAIT_SECONDS if cancelled else 0)
             held = next((h for h in context.account.holdings if h.symbol.upper() == a.symbol.upper()), None)
             context.state.record_order(a.symbol, a.kind, a.side, a.qty, order_id, context.now, a.reason,
@@ -151,10 +162,11 @@ def _act(f: Finding, context: WorkerContext, market_open: bool, pending: set[str
             if live is not None:
                 live[a.symbol.upper()] = live.get(a.symbol.upper(), 0) + (a.qty if a.side == "buy" else -a.qty)
             f.outcome = f"sent, order {order_id}" + (
-                f"; cancelled {cancelled} waiting order(s) first"
-                if cancelled else "")
+                "; the position's stop was cancelled first and is left again for the larger position" if cancelled and own_stop
+                else f"; cancelled {cancelled} waiting order(s) first" if cancelled else "")
         except Exception as exc:
-            f.outcome = f"failed: {exc}"
+            f.outcome = f"failed: {exc}" + ("; the position's stop was cancelled for it and is left again on this pass"
+                                            if own_stop else "")
 
 
 def _protect(context: WorkerContext, market_open: bool, dry_run: bool) -> list[Finding]:

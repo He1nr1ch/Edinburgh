@@ -123,6 +123,62 @@ def test_a_close_cancels_the_symbols_waiting_orders_and_only_the_workers_own_ord
 
 
 @pytest.mark.unit
+def test_an_add_cancels_the_positions_own_stop_first_and_nothing_else(monkeypatch, tmp_path):
+    """Alpaca refuses an add while the position's stop, an order on the other side, is waiting."""
+    from tradingagents.dataflows.errors import VendorNotConfiguredError
+    from tradingagents.worker import runner
+    from tradingagents.worker.duty import Finding
+
+    wash = VendorNotConfiguredError('Alpaca refused the request (403) while fetching a sell order for 20 SMCI: {"code":40310000,'
+                                    '"existing_order_id":"stop-1","message":"potential wash trade detected. use complex orders",'
+                                    '"reject_reason":"opposite side market/stop order exists"}')
+    open_now = {"stop-1": "SMCI", "someone-elses": "SMCI", "stop-2": "T"}
+    cancelled, answers = [], []
+
+    def cancel(symbol, orders):
+        cancelled.append(dict(orders))
+        return len(orders)
+
+    def submit(s, q, side):
+        if "stop-1" not in [k for c in cancelled for k in c]:
+            raise wash                                    # the stop still stands: refused, as on 2026-11-27 and 2026-12-07
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(runner.trading, "submit_market_order", submit)
+    monkeypatch.setattr(runner.trading, "cancel_orders_for", cancel)
+    monkeypatch.setattr(runner.time, "sleep", lambda s: None)
+    smci = Holding("SMCI", -81, -1_987.0, 25.21, "us_equity")
+    state = WorkerState.load(tmp_path / "s.json")
+    state.stops["SMCI"] = {"order_id": "stop-1", "side": "buy", "held": "short", "qty": 81, "stop": 26.72, "entry_price": 25.21}
+    ctx = WorkerContext(Account(100_000, 0, True, (smci,)), datetime.now(UTC), CONFIG, state)
+
+    answers[:] = [wash, "ord-1"]                          # Alpaca is a moment behind its own cancel: sent again
+    f = Finding("news", "SMCI", "urgent", "h", "d", Action("SMCI", "add", "sell", 20, "why"))
+    runner._act(f, ctx, market_open=True, pending=set(), open_now=open_now, dry_run=False)
+    assert cancelled == [{"stop-1": "SMCI"}]              # its own stop, not the other order for the name, not T's
+    assert f.outcome == "sent, order ord-1; the position's stop was cancelled first and is left again for the larger position"
+    assert state.orders[-1]["kind"] == "add" and state.orders[-1]["qty"] == 20
+
+    answers[:] = [VendorNotConfiguredError("Alpaca refused the request (403): forbidden")]
+    f = Finding("news", "SMCI", "urgent", "h", "d", Action("SMCI", "add", "sell", 20, "why"))
+    runner._act(f, ctx, market_open=True, pending=set(), open_now=open_now, dry_run=False)
+    assert f.outcome.startswith("failed:") and f.outcome.endswith("the position's stop was cancelled for it and is left again on this pass")
+
+    dry = Finding("news", "SMCI", "urgent", "h", "d", Action("SMCI", "add", "sell", 20, "why"))
+    runner._act(dry, ctx, market_open=True, pending=set(), open_now=open_now, dry_run=True)
+    assert dry.outcome == "dry run: not sent; would first cancel the position's stop" and len(cancelled) == 2
+
+    # A stop that is no longer waiting at Alpaca is not there to cancel: the add simply goes.
+    cancelled.append({"stop-1": "SMCI"}); answers[:] = ["ord-2"]
+    f = Finding("news", "SMCI", "urgent", "h", "d", Action("SMCI", "add", "sell", 20, "why"))
+    runner._act(f, ctx, market_open=True, pending=set(), open_now={"stop-2": "T"}, dry_run=False)
+    assert f.outcome == "sent, order ord-2" and len(cancelled) == 3
+
+
+@pytest.mark.unit
 def test_a_close_refused_for_shares_a_cancelled_stop_still_holds_is_sent_again(monkeypatch, tmp_path):
     """Alpaca frees a cancelled stop's shares a moment after it reports the cancel."""
     from tradingagents.dataflows.errors import VendorNotConfiguredError
