@@ -8,6 +8,10 @@ price, only when the desk gave none. No model is asked: a breach is
 arithmetic, and the exit goes out on the same pass, from the open on: the
 trading window (``worker_trade_from``) holds the orders the desk chooses to
 make, not its stops.
+
+The opening scan (:class:`StopScanDuty`) only reports: on the day's first pass
+it names every position whose stop stands further from the price than
+``stop_scan_pct``. The stop is the desk's and stays where the desk put it.
 """
 
 from __future__ import annotations
@@ -114,3 +118,48 @@ class StopDuty:
                 Action(h.symbol, "exit", "sell" if h.qty > 0 else "buy", abs(int(h.qty)), reason, at_stop=True),
             ))
         return findings
+
+
+class StopScanDuty:
+    """The opening scan: on the day's first pass, each position whose stop is far from the price is named.
+
+    A stop follows the ticker's newest decision, so a night's analysis can leave
+    a held position with a stop a long way off. The scan changes nothing and
+    sends no order; it puts the distance, and the money it stands for, in the
+    day's record before the first order of the desk's choosing.
+    """
+    name = "stop scan"
+    from_the_open = True        # the day's first pass is before ``worker_trade_from``
+
+    def run(self, context: WorkerContext) -> list[Finding]:
+        from zoneinfo import ZoneInfo
+
+        limit = float(context.config.get("stop_scan_pct") or 0)
+        if limit <= 0:
+            return []
+        day = context.state.day(context.now.astimezone(ZoneInfo("America/New_York")).strftime("%Y-%m-%d"))
+        if day.get("stop_scan"):
+            return []
+        day["stop_scan"] = context.now.isoformat(timespec="seconds")
+        decisions = data.find_decisions(Path(context.config["results_dir"]))
+        default_pct = float(context.config.get("default_stop_pct") or 0)
+        wide = []
+        for h in context.watched():
+            if not h.qty or (default_pct <= 0 and h.symbol.upper() not in decisions):
+                continue
+            stop, source = standing_stop(h, decisions, default_pct)
+            price = abs(h.market_value) / abs(h.qty)
+            if not stop or not price:
+                continue
+            away = (price / stop - 1) * 100 * (1 if h.qty > 0 else -1)
+            if away > limit:
+                wide.append((away, h, stop, source, price))
+        wide.sort(key=lambda w: -w[0])
+        findings = [Finding(
+            self.name, h.symbol, "notable",
+            f"{h.side} {h.symbol}: opening scan, stop {stop:,.2f} ({source}) is {away:.1f}% from the price {price:,.2f}, "
+            f"over the {limit:g}% the scan flags",
+            f"{abs(h.qty) * abs(price - stop):,.0f} is at risk between the price and the stop on {abs(int(h.qty))} shares. "
+            "The stop stands as the desk gave it; the scan changes nothing.",
+        ) for away, h, stop, source, price in wide]
+        return findings or [Finding(self.name, "-", "info", f"opening scan: no stop is more than {limit:g}% from the price", "")]

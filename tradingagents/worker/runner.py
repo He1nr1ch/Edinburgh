@@ -36,16 +36,17 @@ ET = ZoneInfo("America/New_York")
 
 
 def default_duties() -> list[Duty]:
-    """The Watcher's guards, in order: stop, target, market swing and earnings (arithmetic, no model), news,
-    replacements, then the review of the hedge against the book as those have left it."""
+    """The Watcher's guards, in order: stop, the opening scan of the stops' distances, target, market swing and
+    earnings (arithmetic, no model), news, replacements, then the review of the hedge against the book as those
+    have left it."""
     from tradingagents.worker.earnings import EarningsDuty
     from tradingagents.worker.hedges import HedgeDuty
     from tradingagents.worker.market import MarketDuty
     from tradingagents.worker.news import WatcherDuty
     from tradingagents.worker.replace import ReplacementDuty
-    from tradingagents.worker.stops import StopDuty, TargetDuty
+    from tradingagents.worker.stops import StopDuty, StopScanDuty, TargetDuty
 
-    return [StopDuty(), TargetDuty(), MarketDuty(), EarningsDuty(), WatcherDuty(), ReplacementDuty(), HedgeDuty()]
+    return [StopDuty(), StopScanDuty(), TargetDuty(), MarketDuty(), EarningsDuty(), WatcherDuty(), ReplacementDuty(), HedgeDuty()]
 
 
 def follow_mirror(config: dict, dry_run: bool, market_open: bool) -> None:

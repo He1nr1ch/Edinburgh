@@ -231,6 +231,54 @@ def test_the_stop_guard_closes_a_position_through_its_stop_and_leaves_the_rest(t
 
 
 @pytest.mark.unit
+def test_the_opening_scan_names_each_wide_stop_once_a_day_and_changes_nothing(tmp_path):
+    from tradingagents.worker.stops import StopScanDuty
+
+    _decision(tmp_path, "RDDT", "2026-12-04", final_rating="Underweight",
+              risk_assessment="**Maximum Position**: 2\n\n**Stop Loss**: 131.85\n", final_trade_decision="**Price Target**: 85.4\n")
+    _decision(tmp_path, "REGN", "2026-12-04", final_rating="Overweight",
+              risk_assessment="**Maximum Position**: 5\n\n**Stop Loss**: 904.6\n", final_trade_decision="**Price Target**: 1152\n")
+    _decision(tmp_path, "T", "2026-12-04", final_rating="Underweight",
+              risk_assessment="**Maximum Position**: 2\n\n**Stop Loss**: 24.2\n", final_trade_decision="**Price Target**: 21.5\n")
+    cfg = {**CONFIG, "results_dir": str(tmp_path), "default_stop_pct": 2.0, "stop_scan_pct": 6.0}
+    rddt = Holding("RDDT", -20, -1_940.0, 94.09, "us_equity")            # short at 97.00; stop 131.85 is 26.4% above
+    regn = Holding("REGN", 4, 4_075.36, 994.05, "us_equity")             # long at 1,018.84; stop 904.60 is 12.6% below
+    t = Holding("T", -146, -3_343.4, 23.22, "us_equity")                 # short at 22.90; stop 24.20 is 5.4% above
+    orphan = Holding("ZZZ", 50, 5_000.0, 100.0, "us_equity")             # no decision: the 2% default, 2.0% away
+    state = WorkerState(tmp_path / "state.json")
+    now = datetime(2026, 12, 7, 14, 30, tzinfo=UTC)                       # 09:30 in New York
+    ctx = WorkerContext(Account(100_000, 0, True, (t, regn, rddt, orphan)), now, cfg, state)
+
+    findings = StopScanDuty().run(ctx)
+    assert [(f.symbol, f.severity, f.action) for f in findings] == [("RDDT", "notable", None), ("REGN", "notable", None)]   # widest first
+    assert "opening scan, stop 131.85 (Risk Manager) is 26.4% from the price 97.00, over the 6% the scan flags" in findings[0].headline
+    assert "12.6% from the price 1,018.84" in findings[1].headline and findings[1].headline.startswith("long REGN")
+    assert findings[0].detail.startswith("697 is at risk") and "changes nothing" in findings[0].detail
+    assert StopScanDuty.from_the_open and state.day("2026-12-07")["stop_scan"]
+
+    assert StopScanDuty().run(ctx) == []                                  # once a day, whatever the passes after find
+    later = WorkerContext(ctx.account, datetime(2026, 12, 8, 14, 30, tzinfo=UTC), cfg, state)
+    assert len(StopScanDuty().run(later)) == 2                            # and again the next morning
+
+    quiet = WorkerContext(Account(100_000, 0, True, (t, orphan)), now, cfg, WorkerState(tmp_path / "other.json"))
+    [none] = StopScanDuty().run(quiet)
+    assert (none.severity, none.headline) == ("info", "opening scan: no stop is more than 6% from the price")   # the scan ran, and says so
+    off = WorkerContext(ctx.account, now, {**cfg, "stop_scan_pct": 0}, WorkerState(tmp_path / "off.json"))
+    assert StopScanDuty().run(off) == []
+
+
+@pytest.mark.unit
+def test_the_review_is_told_what_the_watchers_code_cannot_be_taught(monkeypatch):
+    from tradingagents.reports import daily
+
+    monkeypatch.setattr(daily, "_facts_text", lambda facts: "the day")
+    prompt = daily._prompt({}, "")
+    assert "are code, not a model: they read no lessons" in prompt and "addressed to the Desk" in prompt
+    assert "marked 'opening scan'" in prompt and "the scan ran all the same" in prompt
+    assert "No agent looks at the book before the open" in prompt
+
+
+@pytest.mark.unit
 def test_the_watcher_judges_news_against_the_desks_case(tmp_path, monkeypatch):
     from unittest.mock import MagicMock
 
