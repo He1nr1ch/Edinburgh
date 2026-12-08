@@ -21,17 +21,20 @@ import logging
 from pathlib import Path
 
 from tradingagents.dataflows.vendors.alpaca.trading import Holding
-from tradingagents.sizing import Call, capped_stop, max_stop_pct, stop_for
+from tradingagents.sizing import Call, capped_stop, max_stop_pct, stop_for, tightened_stop
 from tradingagents.web import data
 from tradingagents.worker.duty import Action, Finding, WorkerContext
 
 logger = logging.getLogger(__name__)
 
 
-def standing_stop(h: Holding, decisions: dict[str, data.DecisionRef], default_stop_pct: float) -> tuple[float, str]:
-    """The stop for a held position, and where it came from: the desk's, held to the limit from the entry."""
-    stop, source = desk_stop(h, decisions, default_stop_pct)
-    return capped_stop(1 if h.qty > 0 else -1, h.avg_entry_price, stop, source)
+def standing_stop(h: Holding, decisions: dict[str, data.DecisionRef], default_stop_pct: float,
+                  tight: dict[str, dict] | None = None) -> tuple[float, str]:
+    """The stop for a held position, and where it came from: the desk's, held to the limit from the entry,
+    or the one pulled in on a market turn (``tight``, the worker's record by symbol) when that is nearer."""
+    side = 1 if h.qty > 0 else -1
+    stop, source = capped_stop(side, h.avg_entry_price, *desk_stop(h, decisions, default_stop_pct))
+    return tightened_stop(side, stop, source, (tight or {}).get(h.symbol.upper()))
 
 
 def desk_stop(h: Holding, decisions: dict[str, data.DecisionRef], default_stop_pct: float) -> tuple[float, str]:
@@ -112,7 +115,7 @@ class StopDuty:
         for h in context.watched():
             if default_pct <= 0 and h.symbol.upper() not in decisions:
                 continue
-            stop, source = standing_stop(h, decisions, default_pct)
+            stop, source = standing_stop(h, decisions, default_pct, getattr(context.state, "tight", None))
             if not breached(h, stop):
                 continue
             price = abs(h.market_value) / abs(h.qty)

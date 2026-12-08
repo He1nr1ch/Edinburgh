@@ -82,6 +82,7 @@ _ENV_OVERRIDES = {
     "TRADINGAGENTS_MARKET_GUARD_DAYS":       "market_guard_days",
     "TRADINGAGENTS_MARKET_GUARD_PERIOD_PCT": "market_guard_period_pct",
     "TRADINGAGENTS_MARKET_INTRADAY":         "market_intraday",
+    "TRADINGAGENTS_MARKET_TURN_STOP_PCT":    "market_turn_stop_pct",
     "TRADINGAGENTS_MARKET_SWING_DAY_PCT":    "market_swing_day_pct",
     "TRADINGAGENTS_MARKET_SWING_PERIOD_PCT": "market_swing_period_pct",
     "TRADINGAGENTS_MARKET_SWING_CLOSES_LONGS": "market_swing_closes_longs",
@@ -517,6 +518,10 @@ def build_default_config() -> dict:
         "market_intraday_fast": 10,
         "market_intraday_slow": 200,
         "market_intraday_slope": 30,
+        # A turn of that trend against a position held (up against a short, down
+        # against a long) pulls the position's stop in to this far from its price,
+        # on the pass that first sees the turn. Never let out again. 0 turns it off.
+        "market_turn_stop_pct": 1.0,
         # The market swing (worker/market.py): SPY this far from its last close, or
         # this far from its close market_guard_days sessions back, is a market that
         # has swung. A swing up has the Watcher close every short, at a profit or a

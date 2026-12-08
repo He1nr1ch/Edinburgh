@@ -118,7 +118,7 @@ def protect(context: WorkerContext, market_open: bool, dry_run: bool = False) ->
         qty = abs(int(h.qty))
         if qty < 1 or symbol in pending or (default_pct <= 0 and symbol not in decisions):
             continue
-        level, source = standing_stop(h, decisions, default_pct)
+        level, source = standing_stop(h, decisions, default_pct, state.tight)
         stop, side = order_price(level), "sell" if h.qty > 0 else "buy"
         if breached(h, stop):
             continue        # the stop guard closes it; Alpaca would refuse a stop on the wrong side of the price

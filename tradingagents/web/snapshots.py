@@ -21,7 +21,7 @@ def folder(results_dir: Path) -> Path:
 
 
 def write_snapshot(results_dir: Path, account, default_stop_pct: float, now: datetime | None = None,
-                   broker_stops: set[str] | None = None) -> Path:
+                   broker_stops: set[str] | None = None, tight: dict[str, dict] | None = None) -> Path:
     """Write today's snapshot (overwriting an earlier one today); returns its path.
 
     ``broker_stops`` is the symbols with a stop order standing at Alpaca, when
@@ -32,7 +32,7 @@ def write_snapshot(results_dir: Path, account, default_stop_pct: float, now: dat
     now = now or datetime.now().astimezone()
     day = now.strftime("%Y-%m-%d")
     decisions = data.decisions_as_of(results_dir, day)
-    rows = data.positions_view(account.holdings, decisions, default_stop_pct)
+    rows = data.positions_view(account.holdings, decisions, default_stop_pct, tight)
     if broker_stops is not None:
         standing = {s.upper() for s in broker_stops}
         for row in rows:

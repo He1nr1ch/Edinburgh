@@ -102,6 +102,14 @@ def _pct(value) -> str:
     return f'<span class="{cls}">{value:+.1f}%</span>'
 
 
+def _tight() -> dict:
+    """The stops the Watcher has pulled in on a market turn, by symbol; none when its record cannot be read."""
+    try:
+        return WorkerState.load(get_config()["worker_state_path"]).tight
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
 def _holdings():
     from tradingagents.dataflows.vendors.alpaca import trading
 
@@ -361,7 +369,7 @@ def api_status():
 @app.get("/api/positions")
 def api_positions():
     account = _holdings()
-    rows = data.positions_view(account.holdings, data.find_decisions(_results_dir()), _default_stop())
+    rows = data.positions_view(account.holdings, data.find_decisions(_results_dir()), _default_stop(), _tight())
     return {"as_of": data.now_text(), "paper": account.paper, "equity": account.equity,
             "cash": account.cash, "positions": rows}
 
@@ -425,7 +433,7 @@ def _with_earnings(rows: list[dict]) -> list[dict]:
 def index():
     try:
         account = _holdings()
-        rows = _with_earnings(data.positions_view(account.holdings, data.find_decisions(_results_dir()), _default_stop()))
+        rows = _with_earnings(data.positions_view(account.holdings, data.find_decisions(_results_dir()), _default_stop(), _tight()))
         _mark_broker_stops(rows)
         account_line = (f"{'Paper' if account.paper else 'LIVE'} account · equity {account.equity:,.0f} · "
                         f"cash {account.cash:,.0f} · {len(rows)} open position(s)")

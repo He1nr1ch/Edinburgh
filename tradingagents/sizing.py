@@ -73,6 +73,22 @@ def capped_stop(side: int, entry: float | None, stop: float | None, source: str 
     return stop, source
 
 
+def tightened_stop(side: int, stop: float | None, source: str, tight: dict | None) -> tuple[float | None, str]:
+    """``stop``, or the one pulled in on a market turn (``tight``: its ``stop`` and ``side``) when that is nearer.
+
+    The Watcher pulls a position's stop in when the market turns against it
+    within the session (worker/market.py). That stop stands for as long as the
+    position does and is never let out again, so the nearer of the two is the
+    stop; one recorded for the other side belongs to a position since closed.
+    """
+    level = (tight or {}).get("stop")
+    if not level or not side or (tight or {}).get("side") != ("long" if side > 0 else "short"):
+        return stop, source
+    if stop is None or (level - stop) * side > 0:
+        return float(level), f"pulled in on the market's turn ({source or 'desk'}: {stop:,.2f})" if stop else "pulled in on the market's turn"
+    return stop, source
+
+
 def stop_for(call: Call, close: float, default_pct: float, entry: float | None = None,
              max_pct: float | None = None) -> tuple[float, str]:
     """The stop to place, and where it came from.

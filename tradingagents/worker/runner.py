@@ -37,17 +37,17 @@ ET = ZoneInfo("America/New_York")
 
 
 def default_duties() -> list[Duty]:
-    """The Watcher's guards, in order: stop, the opening scan of the stops' distances, target, market swing and
-    earnings (arithmetic, no model), news, replacements, then the review of the hedge against the book as those
-    have left it."""
+    """The Watcher's guards, in order: stop, the opening scan of the stops' distances, target, market swing, the
+    market's turn within the session and earnings (arithmetic, no model), news, replacements, then the review of
+    the hedge against the book as those have left it."""
     from tradingagents.worker.earnings import EarningsDuty
     from tradingagents.worker.hedges import HedgeDuty
-    from tradingagents.worker.market import MarketDuty
+    from tradingagents.worker.market import MarketDuty, TurnDuty
     from tradingagents.worker.news import WatcherDuty
     from tradingagents.worker.replace import ReplacementDuty
     from tradingagents.worker.stops import StopDuty, StopScanDuty, TargetDuty
 
-    return [StopDuty(), StopScanDuty(), TargetDuty(), MarketDuty(), EarningsDuty(), WatcherDuty(), ReplacementDuty(), HedgeDuty()]
+    return [StopDuty(), StopScanDuty(), TargetDuty(), MarketDuty(), TurnDuty(), EarningsDuty(), WatcherDuty(), ReplacementDuty(), HedgeDuty()]
 
 
 def follow_mirror(config: dict, dry_run: bool, market_open: bool) -> None:
@@ -231,7 +231,8 @@ def run_pass(config: dict, llm, duties: list[Duty], dry_run: bool = False) -> li
         # leaves the close-of-day picture.
         try:
             snapshot = write_snapshot(Path(config["results_dir"]), trading.get_account(), config.get("default_stop_pct") or 0, now,
-                                      broker_stops=set(state.stops) if market_open and config.get("worker_broker_stops", True) else None)
+                                      broker_stops=set(state.stops) if market_open and config.get("worker_broker_stops", True) else None,
+                                      tight=state.tight)
         except Exception as exc:
             snapshot = None
             logger.warning("The positions snapshot could not be written: %s", exc)

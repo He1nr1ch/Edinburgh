@@ -400,10 +400,81 @@ def test_a_market_that_only_runs_or_cannot_be_read_closes_nothing_and_a_stopped_
 
 
 @pytest.mark.unit
+def test_a_turn_within_the_session_pulls_in_the_stops_of_the_positions_against_it(tmp_path, monkeypatch):
+    """The desk is nimble: it does not sit through a market that has turned against what it holds."""
+    from tradingagents.dataflows.vendors.alpaca.trading import Holding
+    from tradingagents.web import data
+    from tradingagents.worker import market
+    from tradingagents.worker.stops import StopDuty, standing_stop
+
+    def decision(ticker, rating, stop, target):
+        folder = tmp_path / "backtest" / "r" / ticker / "TradingAgentsStrategy_logs"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "full_states_log_2026-12-07.json").write_text(json.dumps({
+            "company_of_interest": ticker, "final_rating": rating,
+            "risk_assessment": f"**Maximum Position**: 2\n\n**Stop Loss**: {stop}\n", "final_trade_decision": f"**Price Target**: {target}\n"}))
+
+    decision("WRB", "Underweight", 78.5, 70.0)
+    decision("ICE", "Overweight", 172.0, 195.0)
+    decision("LUV", "Underweight", 44.9, 40.0)
+    wrb = Holding("WRB", -38, -38 * 75.0, 75.2, "us_equity")            # short at 75.00; the desk's stop 78.50 is 4.7% off
+    ice = Holding("ICE", 37, 37 * 181.0, 180.18, "us_equity")           # long: a turn up is its own way
+    luv = Holding("LUV", -50, -50 * 44.6, 44.51, "us_equity")           # short at 44.60; its stop 44.90 is already 0.7% off
+    cfg = _cfg(tmp_path)
+    state = WorkerState(tmp_path / "state.json")
+    now = datetime(2026, 12, 8, 20, 0, tzinfo=UTC)
+    ctx = WorkerContext(Account(100_000, 0, True, (wrb, ice, luv)), now, cfg, state)
+    tapes = {"now": Tape(724.8, 0.5, -1.9, 5, 0, intraday=1, slow_average=723.2)}
+    monkeypatch.setattr(market, "read_tape", lambda config, at=None: tapes["now"])
+
+    [f] = market.TurnDuty().run(ctx)
+    assert (f.symbol, f.severity, f.action) == ("WRB", "notable", None)
+    assert f.headline == "short WRB: stop pulled in from 78.50 to 75.75, the market has turned up"
+    assert "it is now 1% from the price 75.00" in f.detail and "falls from 133 to 28" in f.detail
+    decisions = data.find_decisions(tmp_path)
+    assert standing_stop(wrb, decisions, 2.0, state.tight) == (75.75, "pulled in on the market's turn (Risk Manager: 78.50)")
+    assert standing_stop(wrb, decisions, 2.0) == (78.5, "Risk Manager")                     # without the record, the desk's
+    assert standing_stop(luv, decisions, 2.0, state.tight) == (44.9, "Risk Manager")        # already nearer than 1%: left alone
+    assert "ICE" not in state.tight and market.TurnDuty.from_the_open
+    assert market.TurnDuty().run(ctx) == []                                                 # once a turn, not on every pass
+
+    # The stop guard, the order at the broker and the page all go by the stop that was pulled in.
+    risen = Holding("WRB", -38, -38 * 75.9, 75.2, "us_equity")
+    [hit] = StopDuty().run(WorkerContext(Account(100_000, 0, True, (risen,)), now, cfg, state))
+    assert hit.action.kind == "exit" and "75.75 (pulled in on the market's turn" in hit.headline
+    row = next(r for r in data.positions_view((wrb, ice), decisions, 2.0, state.tight) if r["ticker"] == "WRB")
+    assert row["decision"]["stop"] == 75.75 and row["to_stop_pct"] == pytest.approx(-1.0, abs=0.01)
+    assert data.positions_view((wrb,), decisions, 2.0)[0]["decision"]["stop"] == 78.5
+
+    # The turn passes: the stop stays where it was pulled to. A later turn pulls it in further, never out.
+    tapes["now"] = Tape(722.0, 0.1, -2.3, 5, 0, intraday=-1, slow_average=723.0)
+    lower = Holding("WRB", -38, -38 * 73.0, 75.2, "us_equity")
+    down = WorkerContext(Account(100_000, 0, True, (lower, ice, luv)), now, cfg, state)
+    [g] = market.TurnDuty().run(down)                                                       # now the long is the one against it
+    assert g.symbol == "ICE" and "stop pulled in from 172.00 to 179.19, the market has turned down" in g.headline
+    assert state.tight["WRB"]["stop"] == 75.75 and state.tight["WRB"]["against"] is False
+    tapes["now"] = Tape(725.5, 0.6, -1.8, 5, 0, intraday=1, slow_average=723.9)
+    [again] = market.TurnDuty().run(down)
+    assert again.symbol == "WRB" and "from 75.75 to 73.73" in again.headline
+    higher = WorkerContext(Account(100_000, 0, True, (wrb,)), now, cfg, state)             # back at 75.00, in the same turn
+    assert market.TurnDuty().run(higher) == [] and state.tight["WRB"]["stop"] == 73.73     # not let out again
+    assert "ICE" not in state.tight                                                         # ICE is no longer held: its record goes
+
+    # No trend, an unreadable market or the rule switched off pull nothing in; the record survives the state file.
+    state.save()
+    assert WorkerState.load(tmp_path / "state.json").tight["WRB"]["stop"] == 73.73
+    fresh = WorkerContext(Account(100_000, 0, True, (wrb,)), now, {**cfg, "market_turn_stop_pct": 0}, WorkerState(tmp_path / "s2.json"))
+    assert market.TurnDuty().run(fresh) == []
+    for nothing in (Tape(724.0, 0.3, -2.0, 5, 0), None):
+        tapes["now"] = nothing
+        assert market.TurnDuty().run(WorkerContext(Account(100_000, 0, True, (wrb,)), now, cfg, WorkerState(tmp_path / "s3.json"))) == []
+
+
+@pytest.mark.unit
 def test_the_watcher_runs_the_market_guard_after_the_stops_and_targets_and_before_the_news():
     from tradingagents.worker import runner
 
-    assert [d.name for d in runner.default_duties()] == ["stops", "stop scan", "targets", "market", "earnings", "watcher", "replace", "hedge"]
+    assert [d.name for d in runner.default_duties()] == ["stops", "stop scan", "targets", "market", "turn", "earnings", "watcher", "replace", "hedge"]
 
 
 @pytest.mark.unit

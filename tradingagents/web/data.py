@@ -144,8 +144,14 @@ def latest_book(results_dir: Path, day: str | None = None) -> tuple[Path | None,
         return files[-1], list(csv.DictReader(f))
 
 
-def positions_view(holdings, decisions: dict[str, DecisionRef], default_stop_pct: float) -> list[dict]:
-    """One row per open position, with its decision's numbers and where it stands against them."""
+def positions_view(holdings, decisions: dict[str, DecisionRef], default_stop_pct: float,
+                   tight: dict[str, dict] | None = None) -> list[dict]:
+    """One row per open position, with its decision's numbers and where it stands against them.
+
+    ``tight`` is the worker's record of stops pulled in on a market turn, by
+    symbol: where one is nearer than the decision's stop, it is the stop shown."""
+    from tradingagents.sizing import tightened_stop
+
     rows = []
     for h in holdings:
         ref = decisions.get(h.symbol.upper())
@@ -164,6 +170,9 @@ def positions_view(holdings, decisions: dict[str, DecisionRef], default_stop_pct
             summary = decision_summary(load_decision(ref), price, default_stop_pct, h.avg_entry_price or None)
             row.update(decision_date=ref.date, run=ref.run, decision=summary)
             d = 1 if h.qty > 0 else -1
+            if summary["side"] == h.side:
+                summary["stop"], summary["stop_from"] = tightened_stop(d, summary["stop"], summary["stop_from"],
+                                                                       (tight or {}).get(h.symbol.upper()))
             if price and summary["stop"]:
                 row["to_stop_pct"] = (summary["stop"] / price - 1) * 100 * d
             if price and summary["target"]:
