@@ -83,6 +83,8 @@ _ENV_OVERRIDES = {
     "TRADINGAGENTS_MARKET_GUARD_PERIOD_PCT": "market_guard_period_pct",
     "TRADINGAGENTS_MARKET_INTRADAY":         "market_intraday",
     "TRADINGAGENTS_MARKET_TURN_STOP_PCT":    "market_turn_stop_pct",
+    "TRADINGAGENTS_BANK_GAIN_PCT":           "bank_gain_pct",
+    "TRADINGAGENTS_BANK_BEFORE_CLOSE_MINUTES": "bank_before_close_minutes",
     "TRADINGAGENTS_MARKET_SWING_DAY_PCT":    "market_swing_day_pct",
     "TRADINGAGENTS_MARKET_SWING_PERIOD_PCT": "market_swing_period_pct",
     "TRADINGAGENTS_MARKET_SWING_CLOSES_LONGS": "market_swing_closes_longs",
@@ -522,6 +524,14 @@ def build_default_config() -> dict:
         # against a long) pulls the position's stop in to this far from its price,
         # on the pass that first sees the turn. Never let out again. 0 turns it off.
         "market_turn_stop_pct": 1.0,
+        # The gains banked before the close (worker/bank.py; the user's rule,
+        # 2026-12-10): in the session's last bank_before_close_minutes the Watcher
+        # closes every position up more than bank_gain_pct on its entry, long or
+        # short, since no stop guards a gain overnight. From then on the desk
+        # opens no new position: what is banked, stopped out or sold is not
+        # replaced from the bench until tomorrow's book. 0 in either turns both off.
+        "bank_gain_pct": 2.0,
+        "bank_before_close_minutes": 30,
         # The market swing (worker/market.py): SPY this far from its last close, or
         # this far from its close market_guard_days sessions back, is a market that
         # has swung. A swing up has the Watcher close every short, at a profit or a

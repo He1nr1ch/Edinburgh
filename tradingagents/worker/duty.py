@@ -26,6 +26,7 @@ class Action:
     stop: float | None = None       # the stop an opening order carries, kept with the order for its R
     decided: str | None = None      # the analysis date of the decision an opening order comes from
     at_stop: bool = False           # a stop or a market swing acting: sent from the open, not held for ``worker_trade_from``
+    refill: bool = True             # False for an exit the bench is not to replace (worker/bank.py): its slot lapses
 
 
 @dataclass
@@ -47,6 +48,7 @@ class WorkerContext:
     state: Any                          # WorkerState
     llm: Any = None
     findings: list[Finding] = field(default_factory=list)
+    closes: datetime | None = None      # when the session under way ends; None while the market is shut
 
     def watched(self) -> list[Holding]:
         """The equity positions the worker looks after (options and crypto are left alone)."""

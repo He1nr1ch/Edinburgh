@@ -37,9 +37,10 @@ ET = ZoneInfo("America/New_York")
 
 
 def default_duties() -> list[Duty]:
-    """The Watcher's guards, in order: stop, the opening scan of the stops' distances, target, market swing, the
-    market's turn within the session and earnings (arithmetic, no model), news, replacements, then the review of
-    the hedge against the book as those have left it."""
+    """The Watcher's guards, in order: stop, the opening scan of the stops' distances, target, the gains banked
+    before the close, market swing, the market's turn within the session and earnings (arithmetic, no model), news,
+    replacements, then the review of the hedge against the book as those have left it."""
+    from tradingagents.worker.bank import BankDuty
     from tradingagents.worker.earnings import EarningsDuty
     from tradingagents.worker.hedges import HedgeDuty
     from tradingagents.worker.market import MarketDuty, TurnDuty
@@ -47,7 +48,7 @@ def default_duties() -> list[Duty]:
     from tradingagents.worker.replace import ReplacementDuty
     from tradingagents.worker.stops import StopDuty, StopScanDuty, TargetDuty
 
-    return [StopDuty(), StopScanDuty(), TargetDuty(), MarketDuty(), TurnDuty(), EarningsDuty(), WatcherDuty(), ReplacementDuty(), HedgeDuty()]
+    return [StopDuty(), StopScanDuty(), TargetDuty(), BankDuty(), MarketDuty(), TurnDuty(), EarningsDuty(), WatcherDuty(), ReplacementDuty(), HedgeDuty()]
 
 
 def follow_mirror(config: dict, dry_run: bool, market_open: bool) -> None:
@@ -158,6 +159,8 @@ def _act(f: Finding, context: WorkerContext, market_open: bool, pending: set[str
                 context.state.book[a.symbol.upper()] = {"placed_on": context.now.strftime("%Y-%m-%d"),
                                                         "side": "long" if a.side == "buy" else "short",
                                                         "value": a.value}
+            if a.kind == "exit" and not a.refill:
+                context.state.book.pop(a.symbol.upper(), None)      # the slot lapses; tomorrow's book refills it
             pending.add(a.symbol)
             if live is not None:
                 live[a.symbol.upper()] = live.get(a.symbol.upper(), 0) + (a.qty if a.side == "buy" else -a.qty)
@@ -207,8 +210,9 @@ def run_pass(config: dict, llm, duties: list[Duty], dry_run: bool = False) -> li
         now = datetime.now(UTC).astimezone()
         state = WorkerState.load(config["worker_state_path"])
         account = trading.get_account()
-        market_open = trading.get_clock().is_open
-        context = WorkerContext(account, now, config, state, llm)
+        clock = trading.get_clock()
+        market_open = clock.is_open
+        context = WorkerContext(account, now, config, state, llm, closes=getattr(clock, "next_close", None) if market_open else None)
         findings: list[Finding] = []
         # Each duty's orders go out as soon as it has spoken, not at the end of
         # the pass: the news duty asks the model and can take ten minutes, and a

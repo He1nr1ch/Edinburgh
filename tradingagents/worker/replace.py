@@ -27,6 +27,7 @@ from tradingagents.market_guard import read_tape
 from tradingagents.ranking import age_days, balances_book, levels_pct, score_call
 from tradingagents.sizing import capped_stop
 from tradingagents.web import data
+from tradingagents.worker.bank import minutes_left
 from tradingagents.worker.duty import Action, Finding, WorkerContext
 from tradingagents.worker.policy import _number, newest_levels, stale_levels
 
@@ -122,6 +123,16 @@ class ReplacementDuty:
         gone = [t for t in list(state.book) if t not in held and t not in pending]
         if not gone:
             return []
+        # Once the gains are being banked the desk opens nothing new (worker/bank.py):
+        # the slot lapses, and neither a bench candidate nor the model is spent on it.
+        left = minutes_left(context)
+        if left is not None:
+            for ticker in gone:
+                state.book.pop(ticker)
+            return [Finding(self.name, ticker, "notable", f"{ticker} left the book; not replaced so near the close",
+                            f"{left:.0f} minutes are left, and the desk opens no new position in the last "
+                            f"{float(context.config['bank_before_close_minutes']):g}: it would be held through the night "
+                            "with no gain behind it. Tomorrow's book refills the slot.") for ticker in gone]
         today = context.now.strftime("%Y-%m-%d")
         day = state.day(today)
         bench_path, bench = latest_bench(Path(context.config["results_dir"]))

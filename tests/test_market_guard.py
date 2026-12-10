@@ -474,7 +474,7 @@ def test_a_turn_within_the_session_pulls_in_the_stops_of_the_positions_against_i
 def test_the_watcher_runs_the_market_guard_after_the_stops_and_targets_and_before_the_news():
     from tradingagents.worker import runner
 
-    assert [d.name for d in runner.default_duties()] == ["stops", "stop scan", "targets", "market", "turn", "earnings", "watcher", "replace", "hedge"]
+    assert [d.name for d in runner.default_duties()] == ["stops", "stop scan", "targets", "bank", "market", "turn", "earnings", "watcher", "replace", "hedge"]
 
 
 @pytest.mark.unit

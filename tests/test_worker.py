@@ -672,3 +672,72 @@ def test_a_stock_now_under_the_minimum_price_is_not_opened_or_added_to():
     assert action_for(cheap, "high", "favorable", True, 100_000, {**CONFIG, "min_price": 0}, "why") == Action("PNY", "add", "buy", 100, "why")
     # It can still be sold: the rule opens nothing, it does not trap a position.
     assert action_for(cheap, "high", "adverse", True, 100_000, CONFIG, "why").kind == "exit"
+
+
+def _near_the_close(tmp_path, holdings, minutes_left, **config):
+    from datetime import timedelta
+
+    now = datetime(2026, 12, 10, 20, 30, tzinfo=UTC)
+    cfg = {**CONFIG, "results_dir": str(tmp_path), "worker_state_path": str(tmp_path / "state.json"), **config}
+    return WorkerContext(Account(100_000, 0, True, tuple(holdings)), now, cfg, WorkerState.load(cfg["worker_state_path"]),
+                         closes=now + timedelta(minutes=minutes_left))
+
+
+@pytest.mark.unit
+def test_the_gains_are_banked_before_the_close_and_not_before(tmp_path):
+    """2026-12-10: 25 shorts stood 1,230 up at 15:18 with nothing to guard the gain overnight."""
+    from tradingagents.worker.bank import BankDuty
+
+    fslr = Holding("FSLR", -21, -21 * 142.39, 153.56, "us_equity")         # short, +7.3%
+    j = Holding("J", -35, -35 * 150.30, 150.47, "us_equity")               # short, +0.1%: keeps its stop and its night
+    mpc = Holding("MPC", -17, -17 * 358.71, 356.06, "us_equity")           # short, losing
+    gd = Holding("GD", 16, 16 * 380.0, 364.87, "us_equity")                # long, +4.1%
+    held = (fslr, j, mpc, gd)
+
+    assert BankDuty().run(_near_the_close(tmp_path, held, 90)) == []       # the afternoon is not the close
+    findings = BankDuty().run(_near_the_close(tmp_path, held, 25))
+    assert [(f.symbol, f.action.kind, f.action.side, f.action.qty) for f in findings] == [
+        ("FSLR", "exit", "buy", 21), ("GD", "exit", "sell", 16)]
+    assert all(not f.action.refill and not f.action.at_stop for f in findings)
+    assert findings[0].headline == "short FSLR: +7.3% banked before the close"
+    assert "over the 2% line with 25 minutes left; 235 taken" in findings[0].detail
+    assert BankDuty().run(_near_the_close(tmp_path, held, 25, bank_gain_pct=0)) == []
+    assert BankDuty().run(_near_the_close(tmp_path, held, 25, bank_before_close_minutes=0)) == []
+    assert BankDuty().run(_near_the_close(tmp_path, held, -1)) == []       # the close has passed
+
+
+@pytest.mark.unit
+def test_a_banked_position_leaves_the_book_so_the_bench_does_not_refill_it(tmp_path, monkeypatch):
+    from tradingagents.worker import runner
+    from tradingagents.worker.duty import Finding
+
+    fslr = Holding("FSLR", -21, -21 * 142.39, 153.56, "us_equity")
+    ctx = _near_the_close(tmp_path, (fslr,), 25)
+    ctx.state.book = {"FSLR": {"placed_on": "2026-12-08", "side": "short", "value": 3224.0},
+                      "J": {"placed_on": "2026-12-08", "side": "short", "value": 5266.0}}
+    monkeypatch.setattr(runner.trading, "cancel_orders_for", lambda symbol, open_now: 0)
+    monkeypatch.setattr(runner.trading, "submit_market_order", lambda symbol, qty, side: "order-1")
+    f = Finding("bank", "FSLR", "notable", "banked", "why", Action("FSLR", "exit", "buy", 21, "why", refill=False))
+
+    runner._act(f, ctx, True, set(), {}, False, {"FSLR": -21})
+    assert f.outcome == "sent, order order-1" and list(ctx.state.book) == ["J"]
+
+
+@pytest.mark.unit
+def test_nothing_new_is_opened_once_the_gains_are_being_banked(tmp_path, monkeypatch):
+    """The user's rule, 2026-12-10: no new position after the profits are closed."""
+    from unittest.mock import MagicMock
+
+    from tradingagents.worker import replace
+
+    ctx = _near_the_close(tmp_path, (), 20)
+    ctx.llm = MagicMock()
+    ctx.state.book = {"ADI": {"placed_on": "2026-12-08", "side": "long", "value": 4643.0}}     # stopped out at 15:38
+    monkeypatch.setattr(replace.trading, "open_orders", lambda: {})
+    monkeypatch.setattr(replace.trading, "get_account", lambda: ctx.account)
+    monkeypatch.setattr(replace, "latest_bench", lambda results: pytest.fail("the bench is not read so near the close"))
+
+    (finding,) = replace.ReplacementDuty().run(ctx)
+    assert finding.action is None and finding.headline == "ADI left the book; not replaced so near the close"
+    assert "20 minutes are left" in finding.detail and "the last 30" in finding.detail
+    assert ctx.state.book == {} and not ctx.llm.mock_calls                  # the slot lapses; the model is not asked
